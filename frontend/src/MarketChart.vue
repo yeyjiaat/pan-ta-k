@@ -1,0 +1,200 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { dragOffset, zoomWindow } from './chart-window.js'
+
+const props = defineProps({ candles: { type: Array, required: true } })
+const periods = [5, 10, 20, 30]
+const colors = ['#58dcc8', '#f0b96d', '#a4aff6', '#e296c1']
+const up = '#f27b71'
+const down = '#4ec1a2'
+const visibleCount = ref(300)
+const endOffset = ref(0)
+const hover = ref(null)
+const drag = ref(null)
+const left = 16
+const right = 862
+const width = 930
+
+watch([() => props.candles.length, () => props.candles[0]?.date], ([length, date], [previousLength, previousDate]) => {
+  hover.value = null
+  if (date !== previousDate || length < previousLength) {
+    endOffset.value = 0
+  } else if (endOffset.value > 0) {
+    // 逐根回放时，正在查看历史的用户留在原来的时间窗口。
+    endOffset.value += length - previousLength
+  }
+})
+
+const indicators = computed(() => {
+  let fast = props.candles[0]?.close ?? 0
+  let slow = fast
+  let signal = 0
+  return props.candles.map((bar, index) => {
+    fast += (bar.close - fast) * 2 / 13
+    slow += (bar.close - slow) * 2 / 27
+    const dif = fast - slow
+    signal += (dif - signal) * 2 / 10
+    return {
+      ...bar, dif, signal, hist: 2 * (dif - signal),
+      ma: periods.map(period => index + 1 < period ? null :
+        props.candles.slice(index + 1 - period, index + 1).reduce((sum, item) => sum + item.close, 0) / period),
+    }
+  })
+})
+
+const geometry = computed(() => {
+  const end = indicators.value.length - endOffset.value
+  const bars = indicators.value.slice(Math.max(0, end - visibleCount.value), end)
+  const bounds = bars.flatMap(bar => [bar.low, bar.high, ...bar.ma.filter(value => value !== null)])
+  const min = Math.min(...bounds)
+  const max = Math.max(...bounds)
+  const pad = Math.max((max - min) * .10, max * .005)
+  const top = max + pad
+  const bottom = min - pad
+  const step = (right - left) / bars.length
+  const x = index => left + (index + .5) * step
+  const y = price => 24 + 260 * (top - price) / (top - bottom)
+  const maxVol = Math.max(1, ...bars.map(bar => bar.volume))
+  const maxMacd = Math.max(.000001, ...bars.flatMap(bar => [Math.abs(bar.hist), Math.abs(bar.dif), Math.abs(bar.signal)]))
+  const macdY = value => 405 - value / maxMacd * 32
+  const path = (read, scale) => {
+    let started = false
+    return bars.map((bar, index) => {
+      const value = read(bar)
+      if (value === null) return ''
+      const command = started ? 'L' : 'M'
+      started = true
+      return `${command}${x(index)},${scale(value)}`
+    }).join(' ')
+  }
+  return {
+    bars, x, y, step, maxVol, macdY,
+    priceTicks: Array.from({ length: 6 }, (_, i) => top - i * (top - bottom) / 5),
+    dateTicks: [...new Set(Array.from({ length: 6 }, (_, i) => Math.round(i * (bars.length - 1) / 5)))],
+    averages: periods.map((_, i) => path(bar => bar.ma[i], y)),
+    dif: path(bar => bar.dif, macdY), signal: path(bar => bar.signal, macdY),
+  }
+})
+
+const active = computed(() => hover.value === null ? geometry.value.bars.at(-1) : geometry.value.bars[hover.value])
+const price = value => value == null ? '—' : value.toFixed(4).replace(/(\.\d{2}\d*?)0+$/, '$1')
+const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
+
+function chartX(event) {
+  const bounds = event.currentTarget.getBoundingClientRect()
+  return (event.clientX - bounds.left) * width / bounds.width
+}
+
+function movePointer(event) {
+  const x = chartX(event)
+  if (drag.value) {
+    if (event.pointerId !== drag.value.id) return
+    const { startX, offset, step } = drag.value
+    endOffset.value = dragOffset(offset, x - startX, step, props.candles.length, geometry.value.bars.length)
+    return
+  }
+  const index = Math.floor((x - left) / geometry.value.step)
+  hover.value = index >= 0 && index < geometry.value.bars.length ? index : null
+}
+
+function startDrag(event) {
+  if (event.pointerType !== 'mouse' || event.button !== 0 || drag.value) return
+  const x = chartX(event)
+  if (x < left || x > right) return
+  event.currentTarget.setPointerCapture(event.pointerId)
+  drag.value = { id: event.pointerId, startX: x, offset: endOffset.value, step: geometry.value.step }
+  hover.value = null
+}
+
+function endDrag(event) {
+  if (event.pointerId !== drag.value?.id) return
+  drag.value = null
+  if (event.type === 'pointerup') movePointer(event)
+}
+
+function zoom(event) {
+  if (!event.ctrlKey) return
+  event.preventDefault()
+  if (drag.value || event.deltaY === 0) return
+  const anchor = Math.min(1, Math.max(0, (chartX(event) - left) / (right - left)))
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1)
+  const { count, offset } = zoomWindow(props.candles.length, geometry.value.bars.length,
+    endOffset.value, anchor, delta)
+  visibleCount.value = count
+  endOffset.value = offset
+  const index = Math.floor(anchor * count)
+  hover.value = index < count ? index : null
+}
+
+function changeRange(value) {
+  visibleCount.value = value
+  endOffset.value = 0
+  hover.value = null
+}
+
+function pan(direction) {
+  endOffset.value = Math.min(Math.max(0, props.candles.length - visibleCount.value),
+    Math.max(0, endOffset.value + direction * 20))
+  hover.value = null
+}
+</script>
+
+<template>
+  <section class="chart-card" aria-label="日 K 线与技术指标">
+    <div class="chart-header">
+      <div><span class="chart-label">日线行情</span><span class="chart-tag" title="按住鼠标左键拖动，Ctrl＋滚轮缩放">日 K</span></div>
+      <div class="chart-tools" aria-label="图表窗口">
+        <button v-for="count in [40, 80, 300, Infinity]" :key="count" :class="{selected: visibleCount === count}"
+                :aria-pressed="visibleCount === count" @click="changeRange(count)">{{ count === Infinity ? '全部' : count + ' 根' }}</button>
+        <button aria-label="查看更早行情" title="查看更早行情" :disabled="endOffset >= candles.length - visibleCount" @click="pan(1)">‹</button>
+        <button aria-label="查看更新行情" title="查看更新行情" :disabled="endOffset === 0" @click="pan(-1)">›</button>
+      </div>
+    </div>
+    <div v-if="active" class="quote-row">
+      <time>{{ active.date }}</time>
+      <span>开 <b>{{ price(active.open) }}</b></span>
+      <span>高 <b>{{ price(active.high) }}</b></span>
+      <span>低 <b>{{ price(active.low) }}</b></span>
+      <span>收 <b>{{ price(active.close) }}</b></span>
+      <span>量 <b>{{ compact.format(active.volume) }}</b></span>
+    </div>
+    <div v-if="active" class="averages">
+      <span v-for="(period, index) in periods" :key="period" :style="{color: colors[index]}">MA{{ period }} {{ price(active.ma[index]) }}</span>
+    </div>
+    <svg v-if="active" class="market-svg" :viewBox="'0 0 ' + width + ' 468'" preserveAspectRatio="none"
+         role="img" aria-label="蜡烛图、成交量与 MACD，左键拖动，Ctrl 加滚轮缩放"
+         :class="{ dragging: drag }" @pointerdown="startDrag" @pointermove="movePointer"
+         @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag"
+         @pointerleave="hover = null" @wheel="zoom">
+      <g v-for="(tick, index) in geometry.priceTicks" :key="index">
+        <line :x1="left" :x2="right" :y1="geometry.y(tick)" :y2="geometry.y(tick)" class="grid" />
+        <text :x="right + 10" :y="geometry.y(tick) + 4">{{ price(tick) }}</text>
+      </g>
+      <g v-for="index in geometry.dateTicks" :key="index">
+        <line :x1="geometry.x(index)" :x2="geometry.x(index)" y1="24" y2="440" class="grid" />
+        <text :x="Math.max(24, geometry.x(index))" y="459" text-anchor="middle">{{ geometry.bars[index].date.slice(5) }}</text>
+      </g>
+      <line :x1="left" :x2="right" y1="302" y2="302" class="grid" />
+      <line :x1="left" :x2="right" y1="365" y2="365" class="grid" />
+      <line :x1="left" :x2="right" y1="405" y2="405" class="grid" />
+      <text x="20" y="319">成交量</text>
+      <text x="20" y="382">MACD 12 · 26 · 9</text>
+      <g v-for="(bar, index) in geometry.bars" :key="bar.date" :fill="bar.close >= bar.open ? up : down">
+        <line :x1="geometry.x(index)" :x2="geometry.x(index)" :y1="geometry.y(bar.high)" :y2="geometry.y(bar.low)"
+              :stroke="bar.close >= bar.open ? up : down" />
+        <rect :x="geometry.x(index) - geometry.step * .31" :y="geometry.y(Math.max(bar.open, bar.close))"
+              :width="geometry.step * .62" :height="Math.max(1, Math.abs(geometry.y(bar.close) - geometry.y(bar.open)))" />
+        <rect :x="geometry.x(index) - geometry.step * .31" :y="357 - bar.volume / geometry.maxVol * 32"
+              :width="geometry.step * .62" :height="bar.volume / geometry.maxVol * 32" opacity=".64" />
+        <rect :x="geometry.x(index) - geometry.step * .31" :y="Math.min(405, geometry.macdY(bar.hist))"
+              :width="geometry.step * .62" :height="Math.abs(405 - geometry.macdY(bar.hist))"
+              :fill="bar.hist >= 0 ? up : down" opacity=".55" />
+      </g>
+      <path v-for="(path, index) in geometry.averages" :key="index" :d="path" :stroke="colors[index]" fill="none" stroke-width="1.4" />
+      <path :d="geometry.dif" :stroke="colors[0]" fill="none" stroke-width="1.3" />
+      <path :d="geometry.signal" :stroke="colors[1]" fill="none" stroke-width="1.3" />
+      <line v-if="hover !== null" :x1="geometry.x(hover)" :x2="geometry.x(hover)" y1="24" y2="440"
+            stroke="#97a9a2" stroke-dasharray="4 4" />
+    </svg>
+  </section>
+</template>

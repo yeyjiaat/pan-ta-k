@@ -1,0 +1,13 @@
+target/
+node_modules/
+dist/
+*.mv.db
+*.trace.db
+
+backend/data/
+.env
+
+.DS_Store
+.idea/
+.env.*
+!.env.example

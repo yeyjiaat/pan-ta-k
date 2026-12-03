@@ -1,0 +1,19 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: pantak
+      MYSQL_USER: pantak
+      MYSQL_PASSWORD: ${PAN_TA_K_DB_PASSWORD:?请设置 PAN_TA_K_DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${PAN_TA_K_MYSQL_ROOT_PASSWORD:?请设置 PAN_TA_K_MYSQL_ROOT_PASSWORD}
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 25
+volumes:
+  mysql-data:

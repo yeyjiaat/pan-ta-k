@@ -1,0 +1,17 @@
+server:
+  address: ${PAN_TA_K_HOST:127.0.0.1}
+  port: ${PAN_TA_K_PORT:8080}
+spring:
+  datasource:
+    url: "${PAN_TA_K_DB_URL:jdbc:h2:file:./data/pantak;MODE=MySQL}"
+    username: ${PAN_TA_K_DB_USER:sa}
+    password: ${PAN_TA_K_DB_PASSWORD:}
+  sql:
+    init:
+      mode: always
+  servlet:
+    multipart:
+      max-file-size: 512KB
+      max-request-size: 520KB
+  jackson:
+    default-property-inclusion: non_null

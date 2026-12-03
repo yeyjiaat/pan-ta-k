@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS training_round (
+    id VARCHAR(36) PRIMARY KEY,
+    version BIGINT NOT NULL,
+    state MEDIUMTEXT NOT NULL
+);
