@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { dragOffset, zoomWindow } from './chart-window.js'
 
+import { calculateMacd, signedIndicator } from './macd.js'
+
 const props = defineProps({ candles: { type: Array, required: true } })
 const periods = [5, 10, 20, 30]
 const colors = ['#58dcc8', '#f0b96d', '#a4aff6', '#e296c1']
@@ -26,16 +28,10 @@ watch([() => props.candles.length, () => props.candles[0]?.date], ([length, date
 })
 
 const indicators = computed(() => {
-  let fast = props.candles[0]?.close ?? 0
-  let slow = fast
-  let signal = 0
+  const macd = calculateMacd(props.candles)
   return props.candles.map((bar, index) => {
-    fast += (bar.close - fast) * 2 / 13
-    slow += (bar.close - slow) * 2 / 27
-    const dif = fast - slow
-    signal += (dif - signal) * 2 / 10
     return {
-      ...bar, dif, signal, hist: 2 * (dif - signal),
+      ...bar, ...macd[index],
       ma: periods.map(period => index + 1 < period ? null :
         props.candles.slice(index + 1 - period, index + 1).reduce((sum, item) => sum + item.close, 0) / period),
     }
@@ -161,6 +157,13 @@ function pan(direction) {
     <div v-if="active" class="averages">
       <span v-for="(period, index) in periods" :key="period" :style="{color: colors[index]}">MA{{ period }} {{ price(active.ma[index]) }}</span>
     </div>
+    <div v-if="active" class="averages" aria-label="当前 K 线的 MACD 指标">
+      <span :style="{color: active.hist < 0 ? down : active.hist > 0 ? up : undefined}">
+        MACD <b>{{ signedIndicator(active.hist) }}</b> {{ active.arrow }}
+      </span>
+      <span :style="{color: colors[0]}">DIF {{ signedIndicator(active.dif) }}</span>
+      <span :style="{color: colors[1]}">DEA {{ signedIndicator(active.signal) }}</span>
+    </div>
     <svg v-if="active" class="market-svg" :viewBox="'0 0 ' + width + ' 468'" preserveAspectRatio="none"
          role="img" aria-label="蜡烛图、成交量与 MACD，左键拖动，Ctrl 加滚轮缩放"
          :class="{ dragging: drag }" @pointerdown="startDrag" @pointermove="movePointer"
@@ -178,6 +181,7 @@ function pan(direction) {
       <line :x1="left" :x2="right" y1="365" y2="365" class="grid" />
       <line :x1="left" :x2="right" y1="405" y2="405" class="grid" />
       <text x="20" y="319">成交量</text>
+      <text :x="right + 10" y="409">0</text>
       <text x="20" y="382">MACD 12 · 26 · 9</text>
       <g v-for="(bar, index) in geometry.bars" :key="bar.date" :fill="bar.close >= bar.open ? up : down">
         <line :x1="geometry.x(index)" :x2="geometry.x(index)" :y1="geometry.y(bar.high)" :y2="geometry.y(bar.low)"
