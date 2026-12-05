@@ -111,3 +111,6 @@ th { color: var(--muted); font-weight: 600; }
 .result-stats small { font-size: 14px; color: var(--muted); }
 .result details summary { cursor: pointer; }
 .result details p { margin-top: 6px; }
+
+dialog.settlement { margin: auto; width: min(580px, 92vw); padding: 24px; color: var(--ink); max-height: 85vh; overflow: auto; }
+dialog.settlement::backdrop { background: rgb(12 32 26 / 55%); }

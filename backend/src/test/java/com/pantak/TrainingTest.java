@@ -3,6 +3,15 @@ package com.pantak;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.junit.jupiter.api.BeforeAll;
+import org.springframework.core.io.ClassPathResource;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import org.junit.jupiter.api.Assertions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,9 +27,51 @@ import java.time.LocalDate;
 @AutoConfigureMockMvc
 @TestExecutionListeners(DependencyInjectionTestExecutionListener.class)
 class TrainingTest {
+    @TempDir
+    static Path quotes;
+
+    @DynamicPropertySource
+    static void localQuotes(DynamicPropertyRegistry registry) {
+        registry.add("pantak.market-cache", () -> quotes.toString());
+    }
+
+    @BeforeAll
+    static void seedOfflineQuotes() throws Exception {
+        var mapper = new ObjectMapper();
+        var rows = mapper.createArrayNode();
+        for (int i = 0; i < 610; i++) {
+            rows.addObject().put("day", LocalDate.of(2010, 1, 1).plusDays(i).toString())
+                .put("open", "10").put("high", "12").put("low", "9").put("close", "11").put("volume", "100");
+        }
+        var pool = new ClassPathResource("stocks.csv")
+            .getContentAsString(StandardCharsets.UTF_8).lines().toList();
+        Assertions.assertEquals(50, pool.stream().map(line -> line.split(",")[0]).distinct().count());
+        for (String stock : pool) Files.write(quotes.resolve(stock.substring(0, 6) + ".json"), mapper.writeValueAsBytes(rows));
+    }
+
+    @Autowired HistoricalMarket history;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
+
+    @Test
+    void revealsHistoricalStockAndCompleteWindowOnlyAfterLastStep() {
+        var market = history.sample();
+        var round = TrainingRound.start(market);
+        for (int i = 0; i < 299; i++) {
+            var view = round.view("history", i);
+            Assertions.assertNull(view.symbol());
+            Assertions.assertNull(view.result());
+            Assertions.assertEquals(300 + i, view.candles().size());
+            round = round.advance();
+        }
+        var finalView = round.view("history", 299);
+        Assertions.assertTrue(finalView.done());
+        Assertions.assertTrue(finalView.symbol().matches(".+（[0-9]{6}）"));
+        Assertions.assertNotNull(finalView.result());
+        Assertions.assertEquals(599, finalView.candles().size());
+        Assertions.assertEquals(market.candles(), finalView.candles());
+    }
 
     @Test
     void revealsOneCandleAndRejectsStaleAdvance() throws Exception {
@@ -28,6 +79,7 @@ class TrainingTest {
         mvc.perform(get(url)).andExpect(jsonPath("$.candles.length()").value(300))
             .andExpect(jsonPath("$.symbol").doesNotExist())
             .andExpect(jsonPath("$.total").value(299))
+            .andExpect(jsonPath("$.historical").value(true))
             .andExpect(jsonPath("$.result").doesNotExist());
         mvc.perform(post(url + "/next").param("version", "0"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.candles.length()").value(301));
@@ -55,7 +107,7 @@ class TrainingTest {
                 .append(",10,12,9,\"").append(close).append("\",100\n");
         }
         var upload = new MockMultipartFile("file", "history.csv", "text/csv",
-            csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            csv.toString().getBytes(StandardCharsets.UTF_8));
         String response = mvc.perform(multipart("/api/import").file(upload).param("symbol", "测试标的"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.symbol").doesNotExist())
             .andReturn().getResponse().getContentAsString();
@@ -82,7 +134,7 @@ class TrainingTest {
                 .append(String.join(",", price, price, price, price, "100")).append('\n');
         }
         var upload = new MockMultipartFile("file", "history.csv", "text/csv",
-            csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            csv.toString().getBytes(StandardCharsets.UTF_8));
         String response = mvc.perform(multipart("/api/import").file(upload).param("symbol", "极端测试行情"))
             .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String url = "/api/sessions/" + json.readTree(response).get("id").asText();
@@ -121,11 +173,11 @@ class TrainingTest {
         var round = TrainingRound.start(market).trade(true).advance().trade(false)
             .advance().trade(true).advance().trade(false).advance().advance();
         var result = round.view("test", 0).result();
-        org.junit.jupiter.api.Assertions.assertEquals(76, result.score());
-        org.junit.jupiter.api.Assertions.assertEquals("1.67", result.profitLossRatio().toPlainString());
-        org.junit.jupiter.api.Assertions.assertEquals("50.00", result.winRatePct().toPlainString());
-        org.junit.jupiter.api.Assertions.assertEquals(2, result.buyCount());
-        org.junit.jupiter.api.Assertions.assertEquals(2, result.sellCount());
+        Assertions.assertEquals(76, result.score());
+        Assertions.assertEquals("1.67", result.profitLossRatio().toPlainString());
+        Assertions.assertEquals("50.00", result.winRatePct().toPlainString());
+        Assertions.assertEquals(2, result.buyCount());
+        Assertions.assertEquals(2, result.sellCount());
     }
 
     private String start() throws Exception {

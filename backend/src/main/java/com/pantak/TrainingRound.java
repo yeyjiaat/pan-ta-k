@@ -18,7 +18,7 @@ record TrainingRound(MarketData market, int shown, BigDecimal cash, long shares,
     record EquityPoint(LocalDate date, BigDecimal equity) {}
     record Result(int score, BigDecimal profitLossRatio, BigDecimal winRatePct,
                   int buyCount, int sellCount) {}
-    record View(String id, long version, int shown, int total, boolean done, boolean demo,
+    record View(String id, long version, int shown, int total, boolean done, boolean demo, boolean historical,
                 String symbol, List<MarketData.Candle> candles, BigDecimal cash, long shares,
                 BigDecimal entryPrice, BigDecimal equity, BigDecimal returnPct,
                 List<Trade> trades, List<EquityPoint> curve, Result result) {}
@@ -82,7 +82,7 @@ record TrainingRound(MarketData market, int shown, BigDecimal cash, long shares,
         BigDecimal returnPct = equity.subtract(INITIAL_CASH).movePointRight(2)
             .divide(INITIAL_CASH, 4, RoundingMode.HALF_UP);
         // 响应只序列化可见的行情切片，训练中也不返回标的名称。
-        return new View(id, version, shown, total(), done, market.demoIndex() >= 0,
+        return new View(id, version, shown, total(), done, market.demoIndex() >= 0, market.demoIndex() == HistoricalMarket.SOURCE_ID,
             done ? market.symbol() : null, market.candles().subList(0, market.initialCount() + shown),
             cash, shares, entryPrice, equity, returnPct, trades, curve, done ? result(returnPct) : null);
     }

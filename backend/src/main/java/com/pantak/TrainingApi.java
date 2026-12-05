@@ -4,7 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -17,14 +17,17 @@ class TrainingApi {
     private final JdbcTemplate db;
     private final ObjectMapper json;
 
-    TrainingApi(JdbcTemplate db, ObjectMapper json) {
+    private final HistoricalMarket history;
+
+    TrainingApi(JdbcTemplate db, ObjectMapper json, HistoricalMarket history) {
+        this.history = history;
         this.db = db;
         this.json = json;
     }
 
     @PostMapping("/sessions")
     TrainingRound.View start() {
-        return create(MarketData.demo(ThreadLocalRandom.current().nextInt(4)));
+        return create(history.sample());
     }
 
     @PostMapping("/import")
@@ -56,7 +59,7 @@ class TrainingApi {
             case "sell" -> round.trade(false);
             case "reset" -> TrainingRound.start(round.market().demoIndex() >= 0
                 ? MarketData.demo(round.market().demoIndex()) : round.market());
-            case "switch" -> TrainingRound.start(MarketData.demo((round.market().demoIndex() + 1) % 4));
+            case "switch" -> TrainingRound.start(history.sample());
             default -> throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         };
         // 用版本号原子更新，避免双击或多个标签页重复推进、成交。

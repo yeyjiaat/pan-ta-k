@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import MarketChart from './MarketChart.vue'
 
 const round = ref(null)
@@ -7,6 +7,7 @@ const busy = ref(false)
 const error = ref('')
 const showImport = ref(false)
 const review = ref(null)
+const settlement = ref(null)
 const currentCandle = computed(() => round.value?.candles.at(-1))
 const symbol = ref('')
 const file = ref(null)
@@ -43,7 +44,9 @@ async function request(path, options) {
 }
 
 function setRound(value) {
+  const reveal = value.done && (!round.value?.done || round.value.id !== value.id)
   round.value = value
+  if (reveal) nextTick(() => settlement.value?.showModal())
   try { localStorage.setItem(storageKey, value.id) } catch { /* 仍可在当前页面训练 */ }
 }
 
@@ -144,11 +147,12 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
       <template v-else>
         <div class="page-heading">
           <div>
-            <p class="eyebrow">{{ round.demo ? '演示行情' : '导入行情' }}</p>
+            <p class="eyebrow">{{ round.historical ? 'A 股历史行情' : round.demo ? '演示行情' : '导入行情' }}</p>
             <h1>{{ round.done ? '本局已完成' : '逐根盲盘' }}</h1>
             <p class="subtitle">{{ round.done ? round.symbol : '根据已揭示的行情判断，再决定是否交易。' }}</p>
           </div>
           <div class="round-actions">
+            <button v-if="round.result" class="outline" @click="settlement.showModal()">查看结算</button>
             <button class="outline" :disabled="busy" @click="act('reset')">重练本局</button>
             <button class="outline" :disabled="busy" @click="act('switch')">换一局</button>
           </div>
@@ -194,10 +198,13 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
           </aside>
         </div>
 
-        <section v-if="round.result" class="panel result" aria-label="终局评分">
-          <div class="panel-title"><h2>终局评分</h2></div>
+        <dialog v-if="round.result" ref="settlement" class="panel result settlement" aria-labelledby="settlement-title">
+          <div class="panel-title"><h2 id="settlement-title">本局结算</h2><button class="outline" autofocus @click="settlement.close()">关闭</button></div>
+          <h3>{{ round.symbol }}</h3>
+          <p>截取区间 {{ round.candles[0].date }} 至 {{ round.candles.at(-1).date }}</p>
           <dl class="result-stats">
             <div><dt>本局评分</dt><dd>{{ round.result.score }} <small>/ 100</small></dd></div>
+            <div><dt>收益率</dt><dd>{{ percentage }}</dd></div>
             <div><dt>盈亏比</dt><dd>{{ round.result.profitLossRatio?.toFixed(2) ?? '—' }}</dd></div>
             <div><dt>胜率</dt><dd>{{ round.result.winRatePct == null ? '—' : round.result.winRatePct.toFixed(2) + '%' }}</dd></div>
             <div><dt>买入次数</dt><dd>{{ round.result.buyCount }}</dd></div>
@@ -208,7 +215,7 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
             <p>评分为 60 分加上收益率百分点的两倍，满分 100 分，最低 0 分。全局未买入记 0 分。</p>
             <p>胜率为盈利平仓数除以平仓总数。盈亏比为平均盈利除以平均亏损的绝对值，需要同时有盈利和亏损的平仓。计算条件不足时显示「—」。</p>
           </details>
-        </section>
+        </dialog>
 
         <section ref="review" class="panel review">
           <div class="panel-title"><h2>本局成交</h2><span>{{ round.trades.length }} 笔</span></div>
