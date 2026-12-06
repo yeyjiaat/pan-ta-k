@@ -110,7 +110,7 @@ onUnmounted(() => {
     </section>
     <section class="panel review" aria-label="匹配结果">
       <div class="panel-title"><h2>匹配的个人买点</h2><span>{{ result.candidates.length }} 只</span></div>
-      <p class="note">每次买入后卖出计一笔。同一买点形态至少有 10 笔有效平仓，且每笔都盈利（胜率 100%）才提示。</p>
+      <p class="note">每次买入后卖出计一笔。同一买点形态至少有 10 笔有效平仓，且历史盈利笔数占比严格超过 80% 才提示。</p>
       <p v-if="!result.candidates.length" class="empty snapshot-empty">{{ emptyReason(result) }}</p>
       <div v-else class="table-wrap">
         <table><thead><tr><th>标的</th><th>报价 / 行情时刻</th><th>买点形态</th><th>历史胜率</th><th>平均实际收益率</th></tr></thead>

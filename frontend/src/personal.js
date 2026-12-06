@@ -88,7 +88,7 @@ export function emptyReason(result) {
   if (!result.covered) return '本次没有可用于匹配的行情。'
   if (!result.qualifiedGroups) {
     if (result.matureGroups === 0 || result.samples < 10) return '个人样本不足。每种形态至少 10 笔有效平仓才能参与匹配。'
-    return '样本数达标的形态中，暂无历史胜率达到 100% 的形态。'
+    return '样本数达标的形态中，暂无历史胜率严格超过 80% 的形态。'
   }
   return '这次扫描的有效行情未匹配到达标的个人买点形态。'
 }
