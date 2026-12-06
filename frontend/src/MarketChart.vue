@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { dragOffset, zoomWindow } from './chart-window.js'
+import { chartPoint, dragOffset, zoomWindow } from './chart-window.js'
 
 import { calculateMacd, signedIndicator } from './macd.js'
 
@@ -72,30 +72,36 @@ const geometry = computed(() => {
   }
 })
 
-const active = computed(() => hover.value === null ? geometry.value.bars.at(-1) : geometry.value.bars[hover.value])
+const active = computed(() => {
+  const { bars, step } = geometry.value
+  return hover.value ? bars[Math.floor((hover.value.x - left) / step)] ?? bars.at(-1) : bars.at(-1)
+})
 const price = value => value == null ? '—' : value.toFixed(4).replace(/(\.\d{2}\d*?)0+$/, '$1')
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 
-function chartX(event) {
-  const bounds = event.currentTarget.getBoundingClientRect()
-  return (event.clientX - bounds.left) * width / bounds.width
+function pointerPosition(event) {
+  const svg = event.currentTarget
+  return chartPoint(event.clientX, event.clientY, svg.getBoundingClientRect(), svg.viewBox.baseVal)
+}
+
+function updateHover(point) {
+  hover.value = point.x >= left && point.x < right && point.y >= 24 && point.y <= 440 ? point : null
 }
 
 function movePointer(event) {
-  const x = chartX(event)
+  const point = pointerPosition(event)
   if (drag.value) {
     if (event.pointerId !== drag.value.id) return
     const { startX, offset, step } = drag.value
-    endOffset.value = dragOffset(offset, x - startX, step, props.candles.length, geometry.value.bars.length)
+    endOffset.value = dragOffset(offset, point.x - startX, step, props.candles.length, geometry.value.bars.length)
     return
   }
-  const index = Math.floor((x - left) / geometry.value.step)
-  hover.value = index >= 0 && index < geometry.value.bars.length ? index : null
+  updateHover(point)
 }
 
 function startDrag(event) {
   if (event.pointerType !== 'mouse' || event.button !== 0 || drag.value) return
-  const x = chartX(event)
+  const { x } = pointerPosition(event)
   if (x < left || x > right) return
   event.currentTarget.setPointerCapture(event.pointerId)
   drag.value = { id: event.pointerId, startX: x, offset: endOffset.value, step: geometry.value.step }
@@ -112,14 +118,14 @@ function zoom(event) {
   if (!event.ctrlKey) return
   event.preventDefault()
   if (drag.value || event.deltaY === 0) return
-  const anchor = Math.min(1, Math.max(0, (chartX(event) - left) / (right - left)))
+  const point = pointerPosition(event)
+  const anchor = Math.min(1, Math.max(0, (point.x - left) / (right - left)))
   const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1)
   const { count, offset } = zoomWindow(props.candles.length, geometry.value.bars.length,
     endOffset.value, anchor, delta)
   visibleCount.value = count
   endOffset.value = offset
-  const index = Math.floor(anchor * count)
-  hover.value = index < count ? index : null
+  updateHover(point)
 }
 
 function changeRange(value) {
@@ -197,8 +203,10 @@ function pan(direction) {
       <path v-for="(path, index) in geometry.averages" :key="index" :d="path" :stroke="colors[index]" fill="none" stroke-width="1.4" />
       <path :d="geometry.dif" :stroke="colors[0]" fill="none" stroke-width="1.3" />
       <path :d="geometry.signal" :stroke="colors[1]" fill="none" stroke-width="1.3" />
-      <line v-if="hover !== null" :x1="geometry.x(hover)" :x2="geometry.x(hover)" y1="24" y2="440"
-            stroke="#97a9a2" stroke-dasharray="4 4" />
+      <g v-if="hover" stroke="#97a9a2" stroke-dasharray="4 4" pointer-events="none" aria-hidden="true">
+        <line :x1="hover.x" :x2="hover.x" y1="24" y2="440" />
+        <line :x1="left" :x2="right" :y1="hover.y" :y2="hover.y" />
+      </g>
     </svg>
   </section>
 </template>
