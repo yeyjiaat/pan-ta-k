@@ -1,3 +1,11 @@
+// SVG 使用非等比缩放，鼠标的横纵坐标需按绘图区各自的比例换算。
+export function chartPoint(clientX, clientY, bounds, viewBox) {
+  return {
+    x: (clientX - bounds.left) * viewBox.width / bounds.width,
+    y: (clientY - bounds.top) * viewBox.height / bounds.height,
+  }
+}
+
 function clampOffset(offset, total, count) {
   return Math.min(Math.max(0, total - count), Math.max(0, offset))
 }
