@@ -49,6 +49,9 @@ class TrainingTest {
         for (String stock : pool) Files.write(quotes.resolve(stock.substring(0, 6) + ".json"), mapper.writeValueAsBytes(rows));
     }
 
+    private static final String HEADER = "X-Training-Profile";
+    private final String profile = java.util.UUID.randomUUID().toString();
+
     @Autowired HistoricalMarket history;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -76,24 +79,24 @@ class TrainingTest {
     @Test
     void revealsOneCandleAndRejectsStaleAdvance() throws Exception {
         String url = start();
-        mvc.perform(get(url)).andExpect(jsonPath("$.candles.length()").value(300))
+        mvc.perform(get(url).header(HEADER, profile)).andExpect(jsonPath("$.candles.length()").value(300))
             .andExpect(jsonPath("$.symbol").doesNotExist())
             .andExpect(jsonPath("$.total").value(299))
             .andExpect(jsonPath("$.historical").value(true))
             .andExpect(jsonPath("$.result").doesNotExist());
-        mvc.perform(post(url + "/next").param("version", "0"))
+        mvc.perform(post(url + "/next").header(HEADER, profile).param("version", "0"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.candles.length()").value(301));
-        mvc.perform(post(url + "/next").param("version", "0")).andExpect(status().isConflict());
+        mvc.perform(post(url + "/next").header(HEADER, profile).param("version", "0")).andExpect(status().isConflict());
     }
 
     @Test
     void validatesTradesAndResetsRound() throws Exception {
         String url = start();
-        mvc.perform(post(url + "/sell").param("version", "0")).andExpect(status().isConflict());
-        mvc.perform(post(url + "/buy").param("version", "0"))
+        mvc.perform(post(url + "/sell").header(HEADER, profile).param("version", "0")).andExpect(status().isConflict());
+        mvc.perform(post(url + "/buy").header(HEADER, profile).param("version", "0"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.trades.length()").value(1));
-        mvc.perform(post(url + "/buy").param("version", "1")).andExpect(status().isConflict());
-        mvc.perform(post(url + "/reset").param("version", "1"))
+        mvc.perform(post(url + "/buy").header(HEADER, profile).param("version", "1")).andExpect(status().isConflict());
+        mvc.perform(post(url + "/reset").header(HEADER, profile).param("version", "1"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.trades.length()").value(0))
             .andExpect(jsonPath("$.cash").value(100000)).andExpect(jsonPath("$.shown").value(0));
     }
@@ -108,12 +111,12 @@ class TrainingTest {
         }
         var upload = new MockMultipartFile("file", "history.csv", "text/csv",
             csv.toString().getBytes(StandardCharsets.UTF_8));
-        String response = mvc.perform(multipart("/api/import").file(upload).param("symbol", "测试标的"))
+        String response = mvc.perform(multipart("/api/import").file(upload).header(HEADER, profile).param("symbol", "测试标的"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.symbol").doesNotExist())
             .andReturn().getResponse().getContentAsString();
         String url = "/api/sessions/" + json.readTree(response).get("id").asText();
-        mvc.perform(post(url + "/buy").param("version", "0")).andExpect(status().isOk());
-        mvc.perform(post(url + "/next").param("version", "1"))
+        mvc.perform(post(url + "/buy").header(HEADER, profile).param("version", "0")).andExpect(status().isOk());
+        mvc.perform(post(url + "/next").header(HEADER, profile).param("version", "1"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.done").value(true))
             .andExpect(jsonPath("$.symbol").value("测试标的"))
             .andExpect(jsonPath("$.equity").value(120000))
@@ -122,7 +125,7 @@ class TrainingTest {
             .andExpect(jsonPath("$.result.sellCount").value(0))
             .andExpect(jsonPath("$.result.winRatePct").doesNotExist())
             .andExpect(jsonPath("$.trades.length()").value(1));
-        mvc.perform(post(url + "/sell").param("version", "2")).andExpect(status().isConflict());
+        mvc.perform(post(url + "/sell").header(HEADER, profile).param("version", "2")).andExpect(status().isConflict());
     }
 
     @Test
@@ -135,15 +138,15 @@ class TrainingTest {
         }
         var upload = new MockMultipartFile("file", "history.csv", "text/csv",
             csv.toString().getBytes(StandardCharsets.UTF_8));
-        String response = mvc.perform(multipart("/api/import").file(upload).param("symbol", "极端测试行情"))
+        String response = mvc.perform(multipart("/api/import").file(upload).header(HEADER, profile).param("symbol", "极端测试行情"))
             .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String url = "/api/sessions/" + json.readTree(response).get("id").asText();
-        mvc.perform(post(url + "/buy").param("version", "0")).andExpect(status().isOk());
-        mvc.perform(post(url + "/next").param("version", "1")).andExpect(status().isOk());
-        mvc.perform(post(url + "/sell").param("version", "2")).andExpect(status().isOk());
-        mvc.perform(post(url + "/next").param("version", "3")).andExpect(status().isOk());
-        mvc.perform(post(url + "/buy").param("version", "4")).andExpect(status().isConflict());
-        mvc.perform(get(url)).andExpect(jsonPath("$.version").value(4))
+        mvc.perform(post(url + "/buy").header(HEADER, profile).param("version", "0")).andExpect(status().isOk());
+        mvc.perform(post(url + "/next").header(HEADER, profile).param("version", "1")).andExpect(status().isOk());
+        mvc.perform(post(url + "/sell").header(HEADER, profile).param("version", "2")).andExpect(status().isOk());
+        mvc.perform(post(url + "/next").header(HEADER, profile).param("version", "3")).andExpect(status().isOk());
+        mvc.perform(post(url + "/buy").header(HEADER, profile).param("version", "4")).andExpect(status().isConflict());
+        mvc.perform(get(url).header(HEADER, profile)).andExpect(jsonPath("$.version").value(4))
             .andExpect(jsonPath("$.trades.length()").value(2));
     }
 
@@ -155,7 +158,7 @@ class TrainingTest {
         String id = java.util.UUID.randomUUID().toString();
         db.update("INSERT INTO training_round (id, version, state) VALUES (?, ?, ?)",
             id, 2, json.writeValueAsString(oldRound));
-        mvc.perform(get("/api/sessions/" + id)).andExpect(status().isOk())
+        mvc.perform(get("/api/sessions/" + id).header(HEADER, profile)).andExpect(status().isOk())
             .andExpect(jsonPath("$.total").value(299)).andExpect(jsonPath("$.shown").value(1))
             .andExpect(jsonPath("$.candles.length()").value(81)).andExpect(jsonPath("$.trades.length()").value(1));
     }
@@ -180,8 +183,134 @@ class TrainingTest {
         Assertions.assertEquals(2, result.sellCount());
     }
 
+    @Test
+    void protectsProfilesAndPreservesHistoryAcrossResetAndSwitch() throws Exception {
+        mvc.perform(post("/api/sessions")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/history").header(HEADER, "1-1-1-1-1")).andExpect(status().isBadRequest());
+        String url = start();
+        String other = java.util.UUID.randomUUID().toString();
+        mvc.perform(get(url).header(HEADER, other)).andExpect(status().isNotFound());
+        mvc.perform(post(url + "/buy").header(HEADER, other).param("version", "0")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/history").header(HEADER, other)).andExpect(jsonPath("$.length()").value(0));
+        String reset = action(url, "reset", 0);
+        Assertions.assertNotEquals(url, reset);
+        mvc.perform(post(url + "/reset").header(HEADER, profile).param("version", "0"))
+            .andExpect(status().isConflict());
+        action(reset, "switch", 0);
+        mvc.perform(get(url).header(HEADER, profile)).andExpect(status().isOk()).andExpect(jsonPath("$.shown").value(0));
+        mvc.perform(get("/api/history").header(HEADER, profile)).andExpect(jsonPath("$.length()").value(3))
+            .andExpect(jsonPath("$[2].id").value(url.substring(url.lastIndexOf('/') + 1)))
+            .andExpect(jsonPath("$[2].symbol").doesNotExist()).andExpect(jsonPath("$[2].total").value(299))
+            .andExpect(jsonPath("$[2].trades").value(0)).andExpect(jsonPath("$[2].candles").doesNotExist());
+    }
+
+    @Test
+    void recordedBuyClosesOnlyAtItsRealSellAndReplayCannotAddSamples() throws Exception {
+        String url = legacyHistory("工商银行（601398）", HistoricalMarket.SOURCE_ID);
+        action(url, "buy", 0);
+        String replay = action(url, "reset", 1);
+        action(replay, "buy", 0);
+        action(replay, "sell", 1);
+        Assertions.assertEquals(0, closedSamples());
+        action(url, "next", 2);
+        long beforeSell = System.currentTimeMillis();
+        action(url, "sell", 3);
+        mvc.perform(post(url + "/sell").header(HEADER, profile).param("version", "3"))
+            .andExpect(status().isConflict());
+        action(replay, "buy", 2);
+        action(replay, "sell", 3);
+        var sample = db.queryForMap("SELECT * FROM buy_sample WHERE profile_id = ?", profile);
+        Assertions.assertEquals(10.0, ((Number) sample.get("return_pct")).doubleValue());
+        Assertions.assertEquals(1, ((Number) sample.get("win")).intValue());
+        Assertions.assertTrue(((Number) sample.get("closed_at")).longValue() >= beforeSell);
+        mvc.perform(get("/api/history").header(HEADER, profile))
+            .andExpect(jsonPath("$[1].done").value(false)).andExpect(jsonPath("$[1].trades").value(2));
+    }
+
+    @Test
+    void skipsPreviouslySeenFutureImportedNamesAndOutOfPoolHistory() throws Exception {
+        String url = legacyHistory("工商银行（601398）", HistoricalMarket.SOURCE_ID);
+        action(url, "next", 0);
+        String replay = action(url, "reset", 1);
+        action(replay, "buy", 0);
+        action(replay, "sell", 1);
+        for (String fake : new String[]{legacyHistory("工商银行（601398）", -1),
+                                        legacyHistory("虚构（999999）", HistoricalMarket.SOURCE_ID)}) {
+            action(fake, "buy", 0);
+            action(fake, "sell", 1);
+        }
+        Assertions.assertEquals(0, closedSamples());
+    }
+
+    @Test
+    void countFlatAndLosingClosesButNeverAutoSellAtSettlement() throws Exception {
+        String url = legacyHistory("工商银行（601398）", HistoricalMarket.SOURCE_ID);
+        action(url, "buy", 0);
+        action(url, "sell", 1);
+        action(url, "buy", 2);
+        action(url, "sell", 3);
+        action(url, "next", 4);
+        action(url, "buy", 5);
+        action(url, "next", 6);
+        action(url, "sell", 7);
+        action(url, "buy", 8);
+        action(url, "next", 9);
+        mvc.perform(get("/api/history").header(HEADER, profile))
+            .andExpect(jsonPath("$[0].done").value(true)).andExpect(jsonPath("$[0].symbol").value("工商银行（601398）"));
+        Assertions.assertEquals(2, closedSamples());
+        Assertions.assertEquals(0, db.queryForObject("SELECT SUM(win) FROM buy_sample WHERE profile_id = ?", Integer.class, profile));
+        Assertions.assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM buy_sample WHERE profile_id = ? AND return_pct < 0", Integer.class, profile));
+        Assertions.assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM buy_sample WHERE profile_id = ? AND closed_at IS NULL", Integer.class, profile));
+    }
+
+    @Test
+    void restoresLegacyPairsAtClaimTimeAndKeepsTheActualOpenPurchase() throws Exception {
+        var round = legacyRound("工商银行（601398）", HistoricalMarket.SOURCE_ID)
+            .trade(true).advance().trade(false).trade(true);
+        String id = java.util.UUID.randomUUID().toString();
+        db.update("INSERT INTO training_round (id, version, state) VALUES (?, 4, ?)", id, json.writeValueAsString(round));
+        long claimTime = System.currentTimeMillis();
+        String url = "/api/sessions/" + id;
+        mvc.perform(get(url).header(HEADER, profile)).andExpect(status().isOk());
+        mvc.perform(get(url).header(HEADER, profile)).andExpect(status().isOk());
+        Assertions.assertEquals(1, closedSamples());
+        Assertions.assertTrue(db.queryForObject("SELECT MIN(closed_at) FROM buy_sample WHERE profile_id = ?", Long.class, profile) >= claimTime);
+        action(url, "next", 4);
+        action(url, "sell", 5);
+        Assertions.assertEquals(2, closedSamples());
+    }
+
+    private int closedSamples() {
+        return db.queryForObject("SELECT COUNT(*) FROM buy_sample WHERE profile_id = ? AND closed_at IS NOT NULL", Integer.class, profile);
+    }
+
+    private String action(String url, String action, int version) throws Exception {
+        String response = mvc.perform(post(url + "/" + action).header(HEADER, profile).param("version", Integer.toString(version)))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return "/api/sessions/" + json.readTree(response).get("id").asText();
+    }
+
+    private TrainingRound legacyRound(String symbol, int source) {
+        var bars = new java.util.ArrayList<MarketData.Candle>();
+        for (int i = 0; i < 303; i++) {
+            var price = java.math.BigDecimal.valueOf(i == 300 ? 11 : 10);
+            bars.add(new MarketData.Candle(LocalDate.of(2010, 1, 1).plusDays(i), price, price, price, price, 100));
+        }
+        return TrainingRound.start(new MarketData(symbol, source, bars, 300));
+    }
+
+    private String legacyHistory(String symbol, int source) throws Exception {
+        String id = java.util.UUID.randomUUID().toString();
+        var round = legacyRound(symbol, source);
+        db.update("INSERT INTO training_round (id, version, state) VALUES (?, 0, ?)", id, json.writeValueAsString(round));
+        String url = "/api/sessions/" + id;
+        mvc.perform(get(url).header(HEADER, profile)).andExpect(status().isOk());
+        mvc.perform(get(url).header(HEADER, java.util.UUID.randomUUID().toString())).andExpect(status().isNotFound());
+        return url;
+    }
+
     private String start() throws Exception {
-        String response = mvc.perform(post("/api/sessions")).andExpect(status().isOk())
+        String response = mvc.perform(post("/api/sessions").header(HEADER, profile)).andExpect(status().isOk())
             .andReturn().getResponse().getContentAsString();
         return "/api/sessions/" + json.readTree(response).get("id").asText();
     }
