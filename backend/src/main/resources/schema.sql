@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS training_seen (
     PRIMARY KEY (profile_id, stock_code)
 );
 
+-- 登记盲盘买点所属的首次有效训练局，旧版的收益字段供升级时还原成交。
 CREATE TABLE IF NOT EXISTS buy_sample (
     profile_id VARCHAR(36) NOT NULL,
     stock_code VARCHAR(6) NOT NULL,
@@ -42,6 +43,19 @@ CREATE TABLE IF NOT EXISTS buy_sample (
     PRIMARY KEY (profile_id, stock_code, buy_day),
     UNIQUE (round_id, trade_index),
     INDEX sample_by_close (closed_at, profile_id, shape)
+);
+
+-- 每次买入后实际卖出对应一行。同局同日的独立买卖通过成交序号区分。
+CREATE TABLE IF NOT EXISTS closed_trade (
+    profile_id VARCHAR(36) NOT NULL,
+    round_id VARCHAR(36) NOT NULL,
+    trade_index INT NOT NULL,
+    shape VARCHAR(32) NOT NULL,
+    return_pct DECIMAL(24,8) NOT NULL,
+    closed_at BIGINT NOT NULL,
+    win INT NOT NULL,
+    PRIMARY KEY (round_id, trade_index),
+    INDEX closed_trade_by_time (closed_at, profile_id, shape)
 );
 
 CREATE TABLE IF NOT EXISTS tail_scan (

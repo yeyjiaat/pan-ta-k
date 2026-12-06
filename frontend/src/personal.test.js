@@ -52,7 +52,7 @@ test('按行情、形态样本门槛和匹配分别解释空结果', async () =>
   assert.match(emptyReason({ ...result, covered: 0 }), /行情/)
   assert.match(emptyReason({ ...result, samples: 7, qualifiedGroups: 0 }), /至少 10 笔/)
   assert.match(emptyReason({ ...result, samples: 10, matureGroups: 0, qualifiedGroups: 0 }), /样本不足/)
-  assert.match(emptyReason({ ...result, matureGroups: 1, qualifiedGroups: 0 }), /胜率.*80%/)
+  assert.match(emptyReason({ ...result, matureGroups: 1, qualifiedGroups: 0 }), /胜率.*100%/)
   assert.match(emptyReason(result), /未匹配/)
   assert.equal(shapeLabel('ABOVE_UP'), '价格 ≥ MA20，MACD 柱变大')
   assert.equal(shapeLabel('BELOW_FLAT'), '价格 < MA20，MACD 柱持平')

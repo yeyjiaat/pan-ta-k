@@ -54,13 +54,31 @@ class TrainingSamples {
             addBuy(profile, code, id, index, round, trade.date());
             return;
         }
-        // 只与同局该次真实买入配对。重练或同一天的另一笔卖出都不能关闭原样本。
+        recordClose(profile, id, round, index, now, code);
+    }
+
+    private void recordClose(String profile, String id, TrainingRound round, int index, long now, String code) {
+        // 每笔卖出与紧邻的买入配对。买点登记负责盲测资格，成交序号负责区分同一天的多次操作。
+        var trade = round.trades().get(index);
         var buy = round.trades().get(index - 1);
         var pnl = trade.price().subtract(buy.price()).movePointRight(2).divide(buy.price(), 8, RoundingMode.HALF_UP);
         db.update("""
-            UPDATE buy_sample SET return_pct = ?, win = ?, closed_at = ?
-            WHERE profile_id = ? AND round_id = ? AND trade_index = ? AND closed_at IS NULL
-            """, pnl, trade.price().compareTo(buy.price()) > 0 ? 1 : 0, now, profile, id, index - 1);
+            INSERT INTO closed_trade(profile_id,round_id,trade_index,shape,return_pct,win,closed_at)
+            SELECT profile_id,round_id,?,shape,?,?,
+                   CASE WHEN trade_index = ? THEN COALESCE(closed_at, ?) ELSE ? END
+            FROM buy_sample
+            WHERE profile_id = ? AND stock_code = ? AND buy_day = ? AND round_id = ? AND trade_index <= ?
+            ON DUPLICATE KEY UPDATE closed_at = closed_trade.closed_at
+            """, index - 1, pnl, trade.price().compareTo(buy.price()) > 0 ? 1 : 0,
+            index - 1, now, now, profile, code, buy.date(), id, index - 1);
+    }
+
+    void restoreCloses(String profile, String id, TrainingRound round, long now) {
+        String code = code(round.market());
+        if (code == null) return;
+        for (int i = 1; i < round.trades().size(); i++) {
+            if (round.trades().get(i).side().equals("SELL")) recordClose(profile, id, round, i, now, code);
+        }
     }
 
     private void addBuy(String profile, String code, String id, int index, TrainingRound round, LocalDate day) {
