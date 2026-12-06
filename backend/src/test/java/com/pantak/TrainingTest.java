@@ -52,6 +52,7 @@ class TrainingTest {
     private static final String HEADER = "X-Training-Profile";
     private final String profile = java.util.UUID.randomUUID().toString();
 
+    @Autowired ClosedTradeUpgrade upgrade;
     @Autowired HistoricalMarket history;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -219,7 +220,7 @@ class TrainingTest {
             .andExpect(status().isConflict());
         action(replay, "buy", 2);
         action(replay, "sell", 3);
-        var sample = db.queryForMap("SELECT * FROM buy_sample WHERE profile_id = ?", profile);
+        var sample = db.queryForMap("SELECT * FROM closed_trade WHERE profile_id = ?", profile);
         Assertions.assertEquals(10.0, ((Number) sample.get("return_pct")).doubleValue());
         Assertions.assertEquals(1, ((Number) sample.get("win")).intValue());
         Assertions.assertTrue(((Number) sample.get("closed_at")).longValue() >= beforeSell);
@@ -257,10 +258,10 @@ class TrainingTest {
         action(url, "next", 9);
         mvc.perform(get("/api/history").header(HEADER, profile))
             .andExpect(jsonPath("$[0].done").value(true)).andExpect(jsonPath("$[0].symbol").value("工商银行（601398）"));
-        Assertions.assertEquals(2, closedSamples());
-        Assertions.assertEquals(0, db.queryForObject("SELECT SUM(win) FROM buy_sample WHERE profile_id = ?", Integer.class, profile));
-        Assertions.assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM buy_sample WHERE profile_id = ? AND return_pct < 0", Integer.class, profile));
-        Assertions.assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM buy_sample WHERE profile_id = ? AND closed_at IS NULL", Integer.class, profile));
+        Assertions.assertEquals(3, closedSamples());
+        Assertions.assertEquals(0, db.queryForObject("SELECT SUM(win) FROM closed_trade WHERE profile_id = ?", Integer.class, profile));
+        Assertions.assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM closed_trade WHERE profile_id = ? AND return_pct < 0", Integer.class, profile));
+        Assertions.assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM closed_trade WHERE profile_id = ? AND return_pct = 0", Integer.class, profile));
     }
 
     @Test
@@ -274,14 +275,36 @@ class TrainingTest {
         mvc.perform(get(url).header(HEADER, profile)).andExpect(status().isOk());
         mvc.perform(get(url).header(HEADER, profile)).andExpect(status().isOk());
         Assertions.assertEquals(1, closedSamples());
-        Assertions.assertTrue(db.queryForObject("SELECT MIN(closed_at) FROM buy_sample WHERE profile_id = ?", Long.class, profile) >= claimTime);
+        Assertions.assertTrue(db.queryForObject("SELECT MIN(closed_at) FROM closed_trade WHERE profile_id = ?", Long.class, profile) >= claimTime);
         action(url, "next", 4);
         action(url, "sell", 5);
         Assertions.assertEquals(2, closedSamples());
     }
 
+    @Test
+    void upgradesSameDayPairsOnceAndPreservesKnownCloseTime() throws Exception {
+        var round = legacyRound("工商银行（601398）", HistoricalMarket.SOURCE_ID)
+            .trade(true).trade(false).trade(true).advance().trade(false).trade(true);
+        String id = java.util.UUID.randomUUID().toString();
+        long firstClose = 123456789L;
+        db.update("INSERT INTO training_round(id,version,state) VALUES(?,?,?)", id, 6, json.writeValueAsString(round));
+        db.update("""
+            INSERT INTO buy_sample(profile_id,stock_code,buy_day,round_id,trade_index,shape,return_pct,closed_at,win)
+            VALUES(?,?,?,?,0,'ABOVE_FLAT',0,?,0)
+            """, profile, "601398", round.trades().get(0).date(), id, firstClose);
+        long before = System.currentTimeMillis();
+        upgrade.run(null);
+        upgrade.run(null);
+        Assertions.assertEquals(2, closedSamples());
+        var timestamps = db.queryForList("SELECT closed_at FROM closed_trade WHERE round_id=? ORDER BY trade_index",
+            Long.class, id);
+        Assertions.assertEquals(firstClose, timestamps.get(0));
+        Assertions.assertTrue(timestamps.get(1) >= before);
+        Assertions.assertEquals(1, db.queryForObject("SELECT SUM(win) FROM closed_trade WHERE round_id=?", Integer.class, id));
+    }
+
     private int closedSamples() {
-        return db.queryForObject("SELECT COUNT(*) FROM buy_sample WHERE profile_id = ? AND closed_at IS NOT NULL", Integer.class, profile);
+        return db.queryForObject("SELECT COUNT(*) FROM closed_trade WHERE profile_id = ?", Integer.class, profile);
     }
 
     private String action(String url, String action, int version) throws Exception {

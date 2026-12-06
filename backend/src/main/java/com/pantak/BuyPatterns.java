@@ -32,7 +32,7 @@ final class BuyPatterns {
     }
 
     static boolean qualifies(long wins, long count) {
-        // 用整数交叉相乘比较，避免显示值四舍五入后把恰好 80% 当成达标。
-        return count >= 10 && wins * 5 > count * 4;
+        // 比较实际笔数，显示时四舍五入为 100% 的形态也必须排除亏损或持平。
+        return count >= 10 && wins == count;
     }
 }

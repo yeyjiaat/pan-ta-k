@@ -95,7 +95,7 @@ onUnmounted(() => {
       <dl class="result-stats">
         <div><dt>扫描时刻</dt><dd class="scan-minute">{{ formatTime(result.minute) }}</dd></div>
         <div><dt>有效行情</dt><dd>{{ result.covered }} <small>/ {{ result.poolSize }} 只</small></dd></div>
-        <div><dt>个人去重平仓</dt><dd>{{ result.samples }} <small>笔</small></dd></div>
+        <div><dt>个人有效平仓</dt><dd>{{ result.samples }} <small>笔</small></dd></div>
         <div><dt>达标形态</dt><dd>{{ result.qualifiedGroups }} <small>种</small></dd></div>
       </dl>
       <p class="note">{{ result.status }}</p>
@@ -110,7 +110,7 @@ onUnmounted(() => {
     </section>
     <section class="panel review" aria-label="匹配结果">
       <div class="panel-title"><h2>匹配的个人买点</h2><span>{{ result.candidates.length }} 只</span></div>
-      <p class="note">同形态至少 10 笔去重平仓，且历史胜率严格高于 80%。</p>
+      <p class="note">每次买入后卖出计一笔。同一买点形态至少有 10 笔有效平仓，且每笔都盈利（胜率 100%）才提示。</p>
       <p v-if="!result.candidates.length" class="empty snapshot-empty">{{ emptyReason(result) }}</p>
       <div v-else class="table-wrap">
         <table><thead><tr><th>标的</th><th>报价 / 行情时刻</th><th>买点形态</th><th>历史胜率</th><th>平均实际收益率</th></tr></thead>

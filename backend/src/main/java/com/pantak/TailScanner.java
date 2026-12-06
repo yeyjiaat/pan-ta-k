@@ -23,7 +23,7 @@ class TailScanner {
     private static final Logger LOG = LoggerFactory.getLogger(TailScanner.class);
     private static final String GROUPS = """
         SELECT profile_id, shape, SUM(win) wins, COUNT(*) sample_count, AVG(return_pct) mean_return
-        FROM buy_sample WHERE closed_at <= ? GROUP BY profile_id, shape
+        FROM closed_trade WHERE closed_at <= ? GROUP BY profile_id, shape
         """;
     private final JdbcTemplate db;
     private final ObjectMapper json;
@@ -132,7 +132,7 @@ class TailScanner {
         if (key == null) {
             sql = """
                 SELECT shape, SUM(win) wins, COUNT(*) sample_count, AVG(return_pct) mean_return
-                FROM buy_sample WHERE profile_id=? AND closed_at<=? GROUP BY shape
+                FROM closed_trade WHERE profile_id=? AND closed_at<=? GROUP BY shape
                 """;
             params = new Object[]{profile, now.atZone(SHANGHAI).toInstant().toEpochMilli()};
         } else {
