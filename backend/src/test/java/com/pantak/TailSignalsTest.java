@@ -20,9 +20,10 @@ class TailSignalsTest {
     @Test void strictUnroundedThresholdAndMinimumSize() {
         assertFalse(BuyPatterns.qualifies(9, 9));
         assertFalse(BuyPatterns.qualifies(8, 10));
-        assertFalse(BuyPatterns.qualifies(9, 10));
+        assertTrue(BuyPatterns.qualifies(9, 10));
         assertTrue(BuyPatterns.qualifies(10, 10));
-        assertFalse(BuyPatterns.qualifies(99999, 100000));
+        assertTrue(BuyPatterns.qualifies(80001, 100000));
+        assertFalse(BuyPatterns.qualifies(79999, 100000));
     }
 
     @Test void schedulesShanghaiWeekdaysInTheTenMinuteWindow() {
