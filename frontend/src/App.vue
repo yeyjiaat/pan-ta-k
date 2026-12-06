@@ -1,6 +1,16 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import MarketChart from './MarketChart.vue'
+import HistoryPage from './HistoryPage.vue'
+import SignalsPage from './SignalsPage.vue'
+const props = defineProps({
+  api: { type: Object, required: true },
+  storage: Object,
+})
+const { request } = props.api
+const page = ref('training')
+const pages = { training: '盘感训练', history: '训练历史', signals: '尾盘提示' }
+let operation = 0
 
 const round = ref(null)
 const busy = ref(false)
@@ -32,72 +42,73 @@ const equityPath = computed(() => {
   }).join(' ')
 })
 
-async function request(path, options) {
-  const response = await fetch('/api' + path, options)
-  const payload = await response.json().catch(() => null)
-  if (!response.ok || !payload) {
-    const failure = new Error(payload?.message ?? '服务暂时不可用，请重试')
-    failure.status = response.status
-    throw failure
-  }
-  return payload
-}
-
-function setRound(value) {
-  const reveal = value.done && (!round.value?.done || round.value.id !== value.id)
+function setRound(value, openResult = false) {
+  const reveal = value.done && (openResult || !round.value?.done || round.value.id !== value.id)
   round.value = value
   if (reveal) nextTick(() => settlement.value?.showModal())
-  try { localStorage.setItem(storageKey, value.id) } catch { /* 仍可在当前页面训练 */ }
+  try { props.storage?.setItem(storageKey, value.id) } catch { /* 仍可在当前页面训练 */ }
+}
+
+function openFromHistory(value) {
+  operation++
+  busy.value = false
+  error.value = ''
+  page.value = 'training'
+  setRound(value, true)
 }
 
 async function run(work) {
   if (busy.value) return
+  const sequence = ++operation
   busy.value = true
   error.value = ''
+  const apply = value => {
+    if (sequence === operation) setRound(value)
+  }
   try {
-    await work()
+    await work(apply)
   } catch (failure) {
-    error.value = failure.message
+    if (sequence === operation) error.value = failure.message
   } finally {
-    busy.value = false
+    if (sequence === operation) busy.value = false
   }
 }
 
 function start() {
-  return run(async () => {
+  return run(async apply => {
     let saved
-    try { saved = localStorage.getItem(storageKey) } catch { /* 浏览器禁用存储 */ }
+    try { saved = props.storage?.getItem(storageKey) } catch { /* 浏览器禁用存储 */ }
     if (saved) {
       try {
-        setRound(await request('/sessions/' + saved))
+        apply(await request('/sessions/' + saved))
         return
       } catch (failure) {
         if (failure.status !== 404 && failure.status !== 400) throw failure
       }
     }
-    setRound(await request('/sessions', { method: 'POST' }))
+    apply(await request('/sessions', { method: 'POST' }))
   })
 }
 
 function act(action) {
-  return run(async () => {
+  return run(async apply => {
     const path = '/sessions/' + round.value.id
     try {
-      setRound(await request(`${path}/${action}?version=${round.value.version}`, { method: 'POST' }))
+      apply(await request(`${path}/${action}?version=${round.value.version}`, { method: 'POST' }))
     } catch (failure) {
-      if (failure.status === 409) setRound(await request(path))
+      if (failure.status === 409) apply(await request(path))
       throw failure
     }
   })
 }
 
 function upload() {
-  return run(async () => {
+  return run(async apply => {
     if (!file.value) throw new Error('请选择 CSV 文件')
     const body = new FormData()
     body.append('symbol', symbol.value)
     body.append('file', file.value)
-    setRound(await request('/import', { method: 'POST', body }))
+    apply(await request('/import', { method: 'POST', body }))
     showImport.value = false
     file.value = null
     symbol.value = ''
@@ -105,7 +116,7 @@ function upload() {
 }
 
 function shortcut(event) {
-  if (!round.value || round.value.done || busy.value || showImport.value || event.repeat
+  if (page.value !== 'training' || !round.value || round.value.done || busy.value || showImport.value || event.repeat
       || event.isComposing || event.ctrlKey || event.metaKey || event.altKey
       || event.target.closest('input, textarea, select, [contenteditable]')) return
   const key = event.key.toLowerCase()
@@ -125,11 +136,18 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
   <div class="shell">
     <header class="site-header">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>盘它K</span></div>
-      <span class="site-section">盘感训练</span>
-      <button class="outline import-trigger" @click="showImport = !showImport" :aria-expanded="showImport">导入行情</button>
+      <nav class="page-nav" aria-label="主导航">
+        <button v-for="(name, key) in pages" :key="key" :aria-current="page === key ? 'page' : undefined"
+                @click="page = key; showImport = false">{{ name }}</button>
+      </nav>
+      <button v-if="page === 'training'" class="outline import-trigger" @click="showImport = !showImport" :aria-expanded="showImport">导入行情</button>
     </header>
 
     <main>
+      <p v-if="!api.persistent" class="error" role="status">浏览器已禁用本地存储。刷新或关闭页面后，将失去本次训练的访问凭证。</p>
+      <HistoryPage v-if="page === 'history'" :api="api" @open="openFromHistory" />
+      <SignalsPage v-else-if="page === 'signals'" :api="api" />
+      <template v-else>
       <form v-if="showImport" class="import-panel" @submit.prevent="upload">
         <label>标的名称<input v-model="symbol" maxlength="50" placeholder="例如：样本 A" required></label>
         <label>日 K CSV<input type="file" accept=".csv,text/csv" required @change="file = $event.target.files[0]"></label>
@@ -230,6 +248,7 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
             </table>
           </div>
         </section>
+      </template>
       </template>
     </main>
   </div>

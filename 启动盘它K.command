@@ -27,8 +27,8 @@ frontend_ready() {
 }
 
 backend_ready() {
-  curl -sS --max-time 2 "$1/api/sessions/00000000-0000-0000-0000-000000000000" 2>/dev/null |
-    grep -Fq '"训练局不存在"'
+  curl -sS --max-time 2 "$1/api/health" 2>/dev/null |
+    grep -Fq '"service":"pantak"'
 }
 
 if frontend_ready && backend_ready "$FRONTEND_URL"; then
