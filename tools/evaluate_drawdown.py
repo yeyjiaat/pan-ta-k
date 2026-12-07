@@ -36,11 +36,12 @@ def eligible_dates(pool, lookback, mode):
     return {code: dates & allowed for code, dates in original.items()}
 
 
-def measure(pool, signals, fraction, start, end, *, target=TARGET, stop=STOP, hold=40):
+def measure(pool, signals, fraction, start, end, *, target=TARGET, stop=STOP, hold=40,
+            discount=DISCOUNT, with_win_rate=False):
     changes = defaultdict(float)
     outcomes = []
     for code, bars in pool.items():
-        trades, marks, _ = simulate(code, bars, start, end, DISCOUNT, target, stop_loss=stop, volume_exit=True,
+        trades, marks, _ = simulate(code, bars, start, end, discount, target, stop_loss=stop, volume_exit=True,
                                     max_hold=hold, buy_days=signals[code], position_fraction=fraction)
         outcomes.extend(t[-1] for t in trades)
         last = START_CASH
@@ -54,7 +55,10 @@ def measure(pool, signals, fraction, start, end, *, target=TARGET, stop=STOP, ho
         equity += changes[day]
         peak = max(peak, equity)
         worst = max(worst, 100 * (1 - equity / peak))
-    return 100 * (equity / capital - 1), worst, payoff_ratio(outcomes), len(outcomes)
+    result = (100 * (equity / capital - 1), worst, payoff_ratio(outcomes), len(outcomes))
+    if with_win_rate:
+        return (*result, mean(r > 0 for r in outcomes) if outcomes else 0)
+    return result
 
 
 def quieter_dips(pool, ceiling):
