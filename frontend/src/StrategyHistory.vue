@@ -15,6 +15,17 @@ const chartSection = ref(null)
 const selectedFill = ref(null)
 const selectedStock = computed(() => selected.value?.stocks.find(s => s.code === code.value))
 const rate = r => r.closed ? (r.wins * 100 / r.closed).toFixed(2) + '%' : '—'
+const curve = computed(() => {
+  const values = selected.value?.equityCurve?.map(point => point[1])
+  if (!values?.length) return null
+  const upper = Math.max(0, ...values)
+  const lower = Math.min(0, ...values)
+  const y = value => 4 + 92 * (upper - value) / (upper - lower || 1)
+  return {
+    upper, lower, zero: y(0),
+    points: values.map((v, i) => [600 * i / Math.max(1, values.length - 1), y(v)].join(',')).join(' ')
+  }
+})
 let pending
 
 async function load(path, accept) {
@@ -95,6 +106,15 @@ onUnmounted(() => pending?.abort())
         <div><dt>最大回撤</dt><dd>{{ selected.drawdownPct.toFixed(2) }}%</dd></div>
         <div><dt>期末持仓</dt><dd>{{ selected.openPositions }} 只</dd></div>
       </dl>
+      <figure v-if="curve" class="equity-plot">
+        <figcaption>组合累计净收益 · {{ selected.start }} 至 {{ selected.end }}</figcaption>
+        <small>{{ signedPercent(curve.upper) }}</small>
+        <svg viewBox="0 0 600 100" preserveAspectRatio="none" width="100%" height="130" role="img" aria-label="每日收盘组合累计净收益曲线">
+          <line x1="0" x2="600" :y1="curve.zero" :y2="curve.zero" stroke="currentColor" opacity=".35" stroke-dasharray="4 4" />
+          <polyline :points="curve.points" fill="none" stroke="#539afb" stroke-width="2" vector-effect="non-scaling-stroke" />
+        </svg>
+        <small>{{ signedPercent(curve.lower) }} · 最长连续低于前高 {{ selected.underwaterDays }} 个交易日</small>
+      </figure>
       <div ref="chartSection" class="stock-picker">
         <label>股票 <select v-model="code" @change="openStock"><option v-for="s in selected.stocks" :value="s.code" :key="s.code">
           {{ s.name }}（{{ s.code }}）
