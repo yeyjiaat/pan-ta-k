@@ -1,0 +1,140 @@
+"""运行方式：python3 tools/backtest_pullback.py。只读取盘它K的本地行情缓存。"""
+import csv
+import json
+from collections import defaultdict
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from pathlib import Path
+from statistics import mean
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / "backend/data/market"
+OUTPUT = ROOT / ".local-run/pullback"
+SPLIT = "2025-01-01"
+END = "2026-12-04"
+START_CASH = 1_000_000  # 每只股票独立一份资金，买卖整手、不融资。
+COST = 0.001  # 单边综合成本假设，含手续费和滑点。
+
+
+@dataclass(frozen=True)
+class Bar:
+    day: str
+    opening: float
+    high: float
+    low: float
+    close: float
+    volume: int
+
+
+def load(code):
+    rows = json.loads((CACHE / (code + ".json")).read_text())
+    bars = [Bar(row["day"], *(float(row[key]) for key in ("open", "high", "low", "close")),
+                int(row["volume"])) for row in rows]
+    if not bars or any(a.day >= b.day for a, b in zip(bars, bars[1:])):
+        raise ValueError(f"{code} 缺少按日期升序的行情")
+    if any(not 0 < b.low <= min(b.opening, b.close) <= max(b.opening, b.close) <= b.high
+           or b.volume < 0 for b in bars):
+        raise ValueError(f"{code} 的日线无效")
+    return bars
+
+
+def entry_signal(bars, i):
+    # 今天开盘前只能用昨天及以前的数据。
+    return (i >= 60 and bars[i-3].close > bars[i-2].close > bars[i-1].close
+            and bars[i-1].close > mean(b.close for b in bars[i-60:i]))
+
+
+def exit_order(bar, entry, age):
+    # age=0 是买入当天；从下一根起才允许卖出。日内先后未知时按止损先触发。
+    if age == 0:
+        return None
+    tick = Decimal("0.01")
+    cost = Decimal(str(entry))
+    target = float((cost * Decimal("1.015")).quantize(tick, rounding=ROUND_CEILING))
+    stop = float((cost * Decimal("0.955")).quantize(tick, rounding=ROUND_FLOOR))
+    if bar.opening <= stop:
+        return bar.opening, "开盘止损"
+    if bar.opening >= target:
+        return bar.opening, "开盘止盈"
+    if bar.low <= stop:
+        return stop, "止损"
+    if bar.high > target:  # 仅触及限价不能保证排队成交。
+        return target, "止盈"
+    if age >= 10:
+        return bar.close, "到期收盘"
+    return None
+
+
+def simulate(code, bars, start, end):
+    cash, shares, entry_index = START_CASH, 0, 0
+    trades, marks = [], {}
+    for i, bar in enumerate(bars):
+        if not start <= bar.day <= end:
+            continue
+        if bar.volume > 0 and i > 0:
+            if shares:
+                skip_sell = bar.opening <= bars[i-1].close * 0.905
+                order = None if skip_sell else exit_order(bar, bars[entry_index].opening, i - entry_index)
+                if order:
+                    price, reason = order
+                    entry_bar = bars[entry_index]
+                    net = price * (1 - COST) / (entry_bar.opening * (1 + COST)) - 1
+                    trades.append((code, entry_bar.day, bar.day, entry_bar.opening, price, reason, net))
+                    cash += shares * price * (1 - COST)
+                    shares = 0
+            elif entry_signal(bars, i) and bar.opening < bars[i-1].close * 1.095:
+                shares = int(cash / (bar.opening * (1 + COST) * 100)) * 100
+                entry_index = i
+                cash -= shares * bar.opening * (1 + COST)
+        marks[bar.day] = cash + shares * bar.close
+    return trades, marks, int(shares > 0)
+
+
+def report(pool, start, end, name):
+    changes = defaultdict(float)
+    trades = []
+    open_positions = 0
+    for code, bars in pool.items():
+        deals, marks, pending = simulate(code, bars, start, end)
+        trades.extend(deals)
+        open_positions += pending
+        last = START_CASH
+        for date, value in marks.items():
+            changes[date] += value - last
+            last = value
+    capital = START_CASH * len(pool)
+    equity = peak = capital
+    drawdown = 0
+    for date in sorted(changes):
+        equity += changes[date]
+        peak = max(peak, equity)
+        drawdown = max(drawdown, 1 - equity / peak)
+    trades.sort(key=lambda t: (t[2], t[0]))
+    with (OUTPUT / (name + ".csv")).open("w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f)
+        writer.writerow(["代码", "买入日", "卖出日", "买价", "卖价", "卖出原因", "扣费收益率(%)"])
+        for *fields, net in trades:
+            writer.writerow([*fields, round(net * 100, 6)])
+    returns = [t[-1] for t in trades]
+    wins = sum(r > 0 for r in returns)
+    print(name, "行情区间", min(changes), max(changes),
+          "盈利/平仓", f"{wins}/{len(trades)}", "胜率", f"{wins / len(trades):.2%}" if trades else "—",
+          "交易均值", f"{mean(returns):.3%}" if trades else "—",
+          "期末持仓", open_positions, "组合收益", f"{equity/capital-1:.2%}", "日收盘最大回撤", f"{drawdown:.2%}")
+    for year in sorted({t[2][:4] for t in trades}):
+        annual = [t[-1] for t in trades if t[2][:4] == year]
+        print(year, sum(r > 0 for r in annual), "/", len(annual))
+
+
+def main():
+    codes = [line.split(",")[0] for line in (ROOT / "backend/src/main/resources/stocks.csv").read_text().splitlines()]
+    if len(codes) != 50 or len(set(codes)) != 50:
+        raise ValueError("预期固定 50 只股票")
+    pool = {code: load(code) for code in codes}
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    report(pool, "2020-01-01", "2024-12-31", "开发期")
+    report(pool, SPLIT, END, "留出期")
+
+
+if __name__ == "__main__":
+    main()
