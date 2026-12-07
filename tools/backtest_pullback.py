@@ -45,14 +45,14 @@ def entry_signal(bars, i):
             and bars[i-1].close > mean(b.close for b in bars[i-60:i]))
 
 
-def exit_order(bar, entry, age, take_profit=Decimal("0.015")):
+def exit_order(bar, entry, age, take_profit=Decimal("0.015"), stop_loss=Decimal("0.045")):
     # age=0 是买入当天；从下一根起才允许卖出。日内先后未知时按止损先触发。
     if age == 0:
         return None
     tick = Decimal("0.01")
     cost = Decimal(str(entry))
     target = float((cost * (1 + take_profit)).quantize(tick, rounding=ROUND_CEILING))
-    stop = float((cost * Decimal("0.955")).quantize(tick, rounding=ROUND_FLOOR))
+    stop = float((cost * (1 - stop_loss)).quantize(tick, rounding=ROUND_FLOOR))
     if bar.opening <= stop:
         return bar.opening, "开盘止损"
     if bar.opening >= target:
@@ -78,7 +78,8 @@ def buy_order(bar, previous, discount):
     return limit if bar.low < limit else None
 
 
-def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015"), *, fills=None, buy_days=None):
+def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
+             stop_loss=Decimal("0.045"), fills=None, buy_days=None):
     cash, shares, entry_index = START_CASH, 0, 0
     entry_price = 0
     trades, marks = [], {}
@@ -88,7 +89,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
         if bar.volume > 0 and i > 0:
             if shares:
                 skip_sell = bar.opening <= bars[i-1].close * 0.905
-                order = None if skip_sell else exit_order(bar, entry_price, i - entry_index, take_profit)
+                order = None if skip_sell else exit_order(bar, entry_price, i - entry_index, take_profit, stop_loss)
                 if order:
                     price, reason = order
                     entry_bar = bars[entry_index]
@@ -112,7 +113,8 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
     return trades, marks, int(shares > 0)
 
 
-def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015"), *, buy_dates=None):
+def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
+           stop_loss=Decimal("0.045"), buy_dates=None):
     changes = defaultdict(float)
     trades = []
     open_positions = 0
@@ -121,7 +123,7 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     names = dict(csv.reader((ROOT / "backend/src/main/resources/stocks.csv").read_text().splitlines()))
     for code, bars in pool.items():
         fills = []
-        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, fills=fills,
+        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, stop_loss=stop_loss, fills=fills,
                                          buy_days=None if buy_dates is None else buy_dates[code])
         candles = [dict(date=b.day, open=b.opening, high=b.high, low=b.low, close=b.close, volume=b.volume)
                    for b in bars if start <= b.day <= end]
@@ -150,7 +152,7 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     returns = [t[-1] for t in trades]
     wins = sum(r > 0 for r in returns)
     summary = dict(name=name, strategy="限价回调" if discount else "趋势回调", start=min(changes), end=max(changes),
-                   discountPct=float(discount * 100), targetPct=float(take_profit * 100), stopPct=4.5,
+                   discountPct=float(discount * 100), targetPct=float(take_profit * 100), stopPct=float(stop_loss * 100),
                    costPct=COST * 100, wins=wins, closed=len(trades), openPositions=open_positions,
                    meanPct=mean(returns) * 100 if returns else None, returnPct=(equity / capital - 1) * 100,
                    drawdownPct=drawdown * 100, stocks=stock_list)
