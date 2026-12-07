@@ -25,6 +25,16 @@ class ExecutionTest(unittest.TestCase):
         self.assertEqual(trades[0][1:6], ("2025-01-02", "2025-01-03", 100, 101.5, "止盈"))
         self.assertAlmostEqual(trades[0][-1], 101.5*(1-COST)/(100*(1+COST))-1)
 
+    def test_simulation_uses_configured_exit_levels_and_gap_price(self):
+        bars = [Bar(str(i), 100, 100, 100, 100, 100) for i in range(2)]
+        for high, low, opening, expected in [(105, 99, 100, (104, "止盈")),
+                                             (105, 96, 100, (97.5, "止损")),
+                                             (97, 94, 95, (95, "开盘止损"))]:
+            last = Bar("2", opening, high, low, opening, 100)
+            trades, _, _ = simulate("000001", bars + [last], "1", "2", take_profit=Decimal(".04"),
+                                    stop_loss=Decimal(".025"), buy_days={"1"})
+            self.assertEqual(trades[0][4:6], expected)
+
     def test_end_of_window_does_not_invent_a_sale(self):
         bars = [Bar(str(i).zfill(4), c, c, c, c, 100)
                 for i, c in enumerate([90] * 57 + [105, 103, 100, 100])]
