@@ -1,10 +1,20 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { sortStrategyRuns } from './strategy-sort.js'
 import MarketChart from './MarketChart.vue'
 import { signedPercent } from './personal.js'
 
 const props = defineProps({ api: { type: Object, required: true } })
 const runs = ref([])
+const sort = ref(null)
+const columns = [{ field: 'winRate', label: '逐笔胜率' }, { field: 'returnPct', label: '组合收益率' }]
+const directions = [
+  { key: 'ascending', label: '从低到高', icon: '▲' },
+  { key: 'descending', label: '从高到低', icon: '▼' }
+]
+const sortedRuns = computed(() => sort.value
+  ? sortStrategyRuns(runs.value, sort.value.field, sort.value.direction)
+  : runs.value)
 const selected = ref(null)
 const code = ref('')
 const stock = ref(null)
@@ -87,10 +97,21 @@ onUnmounted(() => pending?.abort())
     <template v-if="!selected">
       <p v-if="!runs.length && !loading && !error" class="empty">尚无本地策略记录。运行回测后，模拟成交会自动出现在这里。</p>
       <div v-if="runs.length" class="table-wrap"><table>
-        <thead><tr><th>策略 / 区间</th><th>盈利 / 平仓</th><th>逐笔胜率</th><th>组合收益率</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="r in runs" :key="r.id">
+        <thead><tr><th>策略 / 区间</th><th>盈利 / 平仓</th>
+          <th v-for="col in columns" :key="col.field" scope="col"
+              :aria-sort="sort?.field === col.field ? sort.direction : undefined">
+            <span class="strategy-sort-label">{{ col.label }}
+              <span class="strategy-sort-buttons">
+                <button v-for="d in directions" :key="d.key" type="button"
+                        :title="col.label + '：' + d.label" :aria-label="col.label + '：' + d.label"
+                        :aria-pressed="sort?.field === col.field && sort.direction === d.key"
+                        @click="sort = { field: col.field, direction: d.key }">{{ d.icon }}</button>
+              </span>
+            </span>
+          </th><th>操作</th></tr></thead>
+        <tbody><tr v-for="r in sortedRuns" :key="r.id">
           <td><strong>{{ r.strategy }} · {{ r.name }}</strong><small class="cell-detail">{{ r.start }} 至 {{ r.end }}</small></td>
-          <td>{{ r.wins }} / {{ r.closed }}</td><td>{{ rate(r) }}</td><td>{{ signedPercent(r.returnPct) }}</td>
+          <td>{{ r.wins }} / {{ r.closed }}</td><td>{{ rate(r) }}</td><td>{{ Number.isFinite(r.returnPct) ? signedPercent(r.returnPct) : '—' }}</td>
           <td><button class="outline" @click="openRun(r)">查看买卖点</button></td>
         </tr></tbody>
       </table></div>
@@ -100,7 +121,7 @@ onUnmounted(() => pending?.abort())
       <dl class="result-stats">
         <div><dt>盈利 / 平仓</dt><dd>{{ selected.wins }} / {{ selected.closed }}</dd></div>
         <div><dt>逐笔胜率</dt><dd>{{ rate(selected) }}</dd></div>
-        <div><dt>组合收益率</dt><dd>{{ signedPercent(selected.returnPct) }}</dd></div>
+        <div><dt>组合收益率</dt><dd>{{ Number.isFinite(selected.returnPct) ? signedPercent(selected.returnPct) : '—' }}</dd></div>
         <div><dt>平均每笔净收益</dt><dd>{{ selected.meanPct == null ? "—" : selected.meanPct.toFixed(3) + "%" }}</dd></div>
         <div v-if="'payoffRatio' in selected"><dt>逐笔盈亏比</dt><dd>{{ selected.payoffRatio == null ? '—' : selected.payoffRatio.toFixed(2) + ' 倍' }}</dd></div>
         <div><dt>最大回撤</dt><dd>{{ selected.drawdownPct.toFixed(2) }}%</dd></div>
