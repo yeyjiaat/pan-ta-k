@@ -44,13 +44,13 @@ def entry_signal(bars, i):
             and bars[i-1].close > mean(b.close for b in bars[i-60:i]))
 
 
-def exit_order(bar, entry, age):
+def exit_order(bar, entry, age, take_profit=Decimal("0.015")):
     # age=0 是买入当天；从下一根起才允许卖出。日内先后未知时按止损先触发。
     if age == 0:
         return None
     tick = Decimal("0.01")
     cost = Decimal(str(entry))
-    target = float((cost * Decimal("1.015")).quantize(tick, rounding=ROUND_CEILING))
+    target = float((cost * (1 + take_profit)).quantize(tick, rounding=ROUND_CEILING))
     stop = float((cost * Decimal("0.955")).quantize(tick, rounding=ROUND_FLOOR))
     if bar.opening <= stop:
         return bar.opening, "开盘止损"
@@ -65,8 +65,21 @@ def exit_order(bar, entry, age):
     return None
 
 
-def simulate(code, bars, start, end):
+def buy_order(bar, previous, discount):
+    if bar.opening >= previous * 1.095:
+        return None
+    if discount == 0:
+        return bar.opening
+    # 买单开盘前按前收确定；开盘价更低按开盘价成交，盘中须跌穿限价。
+    limit = float((Decimal(str(previous)) * (1 - discount)).quantize(Decimal("0.01"), rounding=ROUND_FLOOR))
+    if bar.opening <= limit:
+        return bar.opening
+    return limit if bar.low < limit else None
+
+
+def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015")):
     cash, shares, entry_index = START_CASH, 0, 0
+    entry_price = 0
     trades, marks = [], {}
     for i, bar in enumerate(bars):
         if not start <= bar.day <= end:
@@ -74,28 +87,31 @@ def simulate(code, bars, start, end):
         if bar.volume > 0 and i > 0:
             if shares:
                 skip_sell = bar.opening <= bars[i-1].close * 0.905
-                order = None if skip_sell else exit_order(bar, bars[entry_index].opening, i - entry_index)
+                order = None if skip_sell else exit_order(bar, entry_price, i - entry_index, take_profit)
                 if order:
                     price, reason = order
                     entry_bar = bars[entry_index]
-                    net = price * (1 - COST) / (entry_bar.opening * (1 + COST)) - 1
-                    trades.append((code, entry_bar.day, bar.day, entry_bar.opening, price, reason, net))
+                    net = price * (1 - COST) / (entry_price * (1 + COST)) - 1
+                    trades.append((code, entry_bar.day, bar.day, entry_price, price, reason, net))
                     cash += shares * price * (1 - COST)
                     shares = 0
-            elif entry_signal(bars, i) and bar.opening < bars[i-1].close * 1.095:
-                shares = int(cash / (bar.opening * (1 + COST) * 100)) * 100
-                entry_index = i
-                cash -= shares * bar.opening * (1 + COST)
+            elif entry_signal(bars, i):
+                fill = buy_order(bar, bars[i-1].close, discount)
+                if fill is not None:
+                    entry_price = fill
+                    shares = int(cash / (entry_price * (1 + COST) * 100)) * 100
+                    entry_index = i
+                    cash -= shares * entry_price * (1 + COST)
         marks[bar.day] = cash + shares * bar.close
     return trades, marks, int(shares > 0)
 
 
-def report(pool, start, end, name):
+def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015")):
     changes = defaultdict(float)
     trades = []
     open_positions = 0
     for code, bars in pool.items():
-        deals, marks, pending = simulate(code, bars, start, end)
+        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit)
         trades.extend(deals)
         open_positions += pending
         last = START_CASH
@@ -121,16 +137,25 @@ def report(pool, start, end, name):
           "盈利/平仓", f"{wins}/{len(trades)}", "胜率", f"{wins / len(trades):.2%}" if trades else "—",
           "交易均值", f"{mean(returns):.3%}" if trades else "—",
           "期末持仓", open_positions, "组合收益", f"{equity/capital-1:.2%}", "日收盘最大回撤", f"{drawdown:.2%}")
+    print("胜率 ≥80%：", "达到" if reaches_target(wins, len(trades)) else "未达到")
     for year in sorted({t[2][:4] for t in trades}):
         annual = [t[-1] for t in trades if t[2][:4] == year]
         print(year, sum(r > 0 for r in annual), "/", len(annual))
 
 
-def main():
+def reaches_target(wins, count):
+    return count > 0 and wins * 5 >= count * 4
+
+
+def load_pool():
     codes = [line.split(",")[0] for line in (ROOT / "backend/src/main/resources/stocks.csv").read_text().splitlines()]
     if len(codes) != 50 or len(set(codes)) != 50:
         raise ValueError("预期固定 50 只股票")
-    pool = {code: load(code) for code in codes}
+    return {code: load(code) for code in codes}
+
+
+def main():
+    pool = load_pool()
     OUTPUT.mkdir(parents=True, exist_ok=True)
     report(pool, "2020-01-01", "2024-12-31", "开发期")
     report(pool, SPLIT, END, "留出期")

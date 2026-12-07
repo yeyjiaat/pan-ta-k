@@ -1,6 +1,7 @@
 import unittest
 from datetime import date, timedelta
-from backtest_pullback import Bar, COST, entry_signal, exit_order, simulate
+from decimal import Decimal
+from backtest_pullback import Bar, COST, buy_order, entry_signal, exit_order, reaches_target, simulate
 
 
 class ExecutionTest(unittest.TestCase):
@@ -29,3 +30,20 @@ class ExecutionTest(unittest.TestCase):
                 for i, c in enumerate([90] * 57 + [105, 103, 100, 100])]
         trades, _, pending = simulate("000001", bars, "0060", "0060")
         self.assertEqual((trades, pending), ([], 1))
+
+    def test_inclusive_win_rate_uses_completed_trades(self):
+        self.assertTrue(reaches_target(8, 10))
+        self.assertFalse(reaches_target(79999, 100000))
+        self.assertFalse(reaches_target(0, 0))
+
+    def test_limit_order_requires_fill_and_uses_actual_entry_price(self):
+        discount = Decimal("0.02")
+        self.assertIsNone(buy_order(Bar("0060", 100, 101, 98, 99, 100), 100, discount))
+        self.assertEqual(buy_order(Bar("0060", 97, 101, 96, 99, 100), 100, discount), 97)
+        bars = [Bar(str(i).zfill(4), c, c, c, c, 100)
+                for i, c in enumerate([90] * 57 + [105, 103, 100])]
+        bars.extend([Bar("0060", 100, 101, 97, 99, 100), Bar("0061", 98, 99, 97, 99, 100)])
+        trades, _, pending = simulate("000001", bars, "0060", "0061", discount, Decimal("0.01"))
+        self.assertEqual(pending, 0)
+        self.assertEqual(trades[0][1:6], ("0060", "0061", 98, 98.98, "止盈"))
+        self.assertAlmostEqual(trades[0][-1], 98.98*(1-COST)/(98*(1+COST))-1)
