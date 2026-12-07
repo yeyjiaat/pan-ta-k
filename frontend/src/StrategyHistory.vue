@@ -91,6 +91,7 @@ onUnmounted(() => pending?.abort())
         <div><dt>逐笔胜率</dt><dd>{{ rate(selected) }}</dd></div>
         <div><dt>组合收益率</dt><dd>{{ signedPercent(selected.returnPct) }}</dd></div>
         <div><dt>平均每笔净收益</dt><dd>{{ selected.meanPct == null ? "—" : selected.meanPct.toFixed(3) + "%" }}</dd></div>
+        <div v-if="'payoffRatio' in selected"><dt>逐笔盈亏比</dt><dd>{{ selected.payoffRatio == null ? '—' : selected.payoffRatio.toFixed(2) + ' 倍' }}</dd></div>
         <div><dt>最大回撤</dt><dd>{{ selected.drawdownPct.toFixed(2) }}%</dd></div>
         <div><dt>期末持仓</dt><dd>{{ selected.openPositions }} 只</dd></div>
       </dl>

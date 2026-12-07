@@ -79,9 +79,10 @@ def buy_order(bar, previous, discount):
 
 
 def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
-             stop_loss=Decimal("0.045"), fills=None, buy_days=None):
+             stop_loss=Decimal("0.045"), volume_exit=False, fills=None, buy_days=None):
     cash, shares, entry_index = START_CASH, 0, 0
     entry_price = 0
+    pending_volume_exit = False
     trades, marks = [], {}
     for i, bar in enumerate(bars):
         if not start <= bar.day <= end:
@@ -89,7 +90,12 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
         if bar.volume > 0 and i > 0:
             if shares:
                 skip_sell = bar.opening <= bars[i-1].close * 0.905
-                order = None if skip_sell else exit_order(bar, entry_price, i - entry_index, take_profit, stop_loss)
+                order = None
+                if not skip_sell:
+                    if pending_volume_exit:
+                        order = bar.opening, "放量下跌后开盘卖出"
+                    else:
+                        order = exit_order(bar, entry_price, i - entry_index, take_profit, stop_loss)
                 if order:
                     price, reason = order
                     entry_bar = bars[entry_index]
@@ -100,6 +106,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
                                           reason=reason, returnPct=net * 100))
                     cash += shares * price * (1 - COST)
                     shares = 0
+                    pending_volume_exit = False
             elif (entry_signal(bars, i) if buy_days is None else bar.day in buy_days):
                 fill = buy_order(bar, bars[i-1].close, discount)
                 if fill is not None:
@@ -109,12 +116,17 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
                     cash -= shares * entry_price * (1 + COST)
                     if shares and fills is not None:
                         fills.append(dict(side="BUY", date=bar.day, price=entry_price, shares=shares))
+        # 全日量价只在收盘可知；停牌或无法卖出时保留指令，直至可模拟成交。
+        if volume_exit and shares and i >= 5 and bar.close < bars[i-1].close:
+            prior_volumes = [b.volume for b in bars[i-5:i]]
+            if min(prior_volumes) > 0 and bar.volume * 10 >= 3 * sum(prior_volumes):
+                pending_volume_exit = True
         marks[bar.day] = cash + shares * bar.close
     return trades, marks, int(shares > 0)
 
 
 def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
-           stop_loss=Decimal("0.045"), buy_dates=None):
+           stop_loss=Decimal("0.045"), volume_exit=False, buy_dates=None, include_payoff=False):
     changes = defaultdict(float)
     trades = []
     open_positions = 0
@@ -123,7 +135,7 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     names = dict(csv.reader((ROOT / "backend/src/main/resources/stocks.csv").read_text().splitlines()))
     for code, bars in pool.items():
         fills = []
-        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, stop_loss=stop_loss, fills=fills,
+        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, stop_loss=stop_loss, volume_exit=volume_exit, fills=fills,
                                          buy_days=None if buy_dates is None else buy_dates[code])
         candles = [dict(date=b.day, open=b.opening, high=b.high, low=b.low, close=b.close, volume=b.volume)
                    for b in bars if start <= b.day <= end]
@@ -156,6 +168,8 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
                    costPct=COST * 100, wins=wins, closed=len(trades), openPositions=open_positions,
                    meanPct=mean(returns) * 100 if returns else None, returnPct=(equity / capital - 1) * 100,
                    drawdownPct=drawdown * 100, stocks=stock_list)
+    if include_payoff:
+        summary["payoffRatio"] = payoff_ratio(returns)
     write_archive(ROOT / "backend/data/strategy-history", summary, stock_records)
     print(name, "行情区间", min(changes), max(changes),
           "盈利/平仓", f"{wins}/{len(trades)}", "胜率", f"{wins / len(trades):.2%}" if trades else "—",
@@ -165,6 +179,12 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     for year in sorted({t[2][:4] for t in trades}):
         annual = [t[-1] for t in trades if t[2][:4] == year]
         print(year, sum(r > 0 for r in annual), "/", len(annual))
+
+
+def payoff_ratio(returns):
+    gains = [r for r in returns if r > 0]
+    losses = [-r for r in returns if r < 0]
+    return mean(gains) / mean(losses) if gains and losses else None
 
 
 def reaches_target(wins, count):
