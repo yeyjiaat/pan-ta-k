@@ -117,7 +117,7 @@ onUnmounted(() => pending?.abort())
       </table></div>
     </template>
     <template v-else>
-      <p class="note">{{ selected.start }} 至 {{ selected.end }} · {{ selected.stocks.length }} 只股票 · {{ selected.discountPct ? "限价低于前收 " + selected.discountPct + "%" : "次日开盘买入" }} · 止盈 {{ selected.targetPct }}% · 止损 {{ selected.stopPct }}% · 单边成本 {{ selected.costPct }}%</p>
+      <p class="note">{{ selected.start }} 至 {{ selected.end }} · {{ selected.stocks.length }} 只股票 · {{ selected.discountPct ? "限价低于前收 " + selected.discountPct + "%" : "次日开盘买入" }} · {{ selected.targetPct == null ? "放量反弹信号卖出" : "止盈 " + selected.targetPct + "%" }} · 止损 {{ selected.stopPct }}% · 单边成本 {{ selected.costPct }}%</p>
       <dl class="result-stats">
         <div><dt>盈利 / 平仓</dt><dd>{{ selected.wins }} / {{ selected.closed }}</dd></div>
         <div><dt>逐笔胜率</dt><dd>{{ rate(selected) }}</dd></div>

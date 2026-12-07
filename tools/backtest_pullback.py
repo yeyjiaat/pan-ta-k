@@ -51,15 +51,15 @@ def exit_order(bar, entry, age, take_profit=Decimal("0.015"), stop_loss=Decimal(
         return None
     tick = Decimal("0.01")
     cost = Decimal(str(entry))
-    target = float((cost * (1 + take_profit)).quantize(tick, rounding=ROUND_CEILING))
+    target = None if take_profit is None else float((cost * (1 + take_profit)).quantize(tick, rounding=ROUND_CEILING))
     stop = float((cost * (1 - stop_loss)).quantize(tick, rounding=ROUND_FLOOR))
     if bar.opening <= stop:
         return bar.opening, "开盘止损"
-    if bar.opening >= target:
+    if target is not None and bar.opening >= target:
         return bar.opening, "开盘止盈"
     if bar.low <= stop:
         return stop, "止损"
-    if bar.high > target:  # 仅触及限价不能保证排队成交。
+    if target is not None and bar.high > target:  # 仅触及限价不能保证排队成交。
         return target, "止盈"
     if max_hold is not None and age >= max_hold:
         return bar.close, "到期收盘"
@@ -79,12 +79,12 @@ def buy_order(bar, previous, discount):
 
 
 def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
-             stop_loss=Decimal("0.045"), volume_exit=False, max_hold=10, position_fraction=1.0, fills=None, buy_days=None):
+             stop_loss=Decimal("0.045"), volume_exit=False, max_hold=10, position_fraction=1.0, fills=None, buy_days=None, close_exits=None):
     if not 0 < position_fraction <= 1:
         raise ValueError("单股资金使用比例须在 (0, 1] 内")
     cash, shares, entry_index = START_CASH, 0, 0
     entry_price = 0
-    pending_volume_exit = False
+    pending_exit = None
     trades, marks = [], {}
     for i, bar in enumerate(bars):
         if not start <= bar.day <= end:
@@ -94,8 +94,8 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
                 skip_sell = bar.opening <= bars[i-1].close * 0.905
                 order = None
                 if not skip_sell:
-                    if pending_volume_exit:
-                        order = bar.opening, "放量下跌后开盘卖出"
+                    if pending_exit:
+                        order = bar.opening, pending_exit
                     else:
                         order = exit_order(bar, entry_price, i - entry_index, take_profit, stop_loss, max_hold)
                 if order:
@@ -108,7 +108,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
                                           reason=reason, returnPct=net * 100))
                     cash += shares * price * (1 - COST)
                     shares = 0
-                    pending_volume_exit = False
+                    pending_exit = None
             elif (entry_signal(bars, i) if buy_days is None else bar.day in buy_days):
                 fill = buy_order(bar, bars[i-1].close, discount)
                 if fill is not None:
@@ -122,14 +122,16 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
         if volume_exit and shares and i >= 5 and bar.close < bars[i-1].close:
             prior_volumes = [b.volume for b in bars[i-5:i]]
             if min(prior_volumes) > 0 and bar.volume * 10 >= 3 * sum(prior_volumes):
-                pending_volume_exit = True
+                pending_exit = "放量下跌后开盘卖出"
+        if shares and close_exits and bar.day in close_exits:
+            pending_exit = close_exits[bar.day]
         marks[bar.day] = cash + shares * bar.close
     return trades, marks, int(shares > 0)
 
 
 def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
            stop_loss=Decimal("0.045"), volume_exit=False, buy_dates=None, include_payoff=False, max_hold=10, curve=False,
-           position_fraction=1.0, strategy_name=None):
+           position_fraction=1.0, strategy_name=None, close_exits=None):
     changes = defaultdict(float)
     trades = []
     open_positions = 0
@@ -139,7 +141,8 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     for code, bars in pool.items():
         fills = []
         deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, stop_loss=stop_loss, volume_exit=volume_exit, max_hold=max_hold, position_fraction=position_fraction, fills=fills,
-                                         buy_days=None if buy_dates is None else buy_dates[code])
+                                         buy_days=None if buy_dates is None else buy_dates[code],
+                                         close_exits=None if close_exits is None else close_exits[code])
         candles = [dict(date=b.day, open=b.opening, high=b.high, low=b.low, close=b.close, volume=b.volume)
                    for b in bars if start <= b.day <= end]
         stock_records[code] = dict(candles=candles, trades=fills)
@@ -167,7 +170,7 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     returns = [t[-1] for t in trades]
     wins = sum(r > 0 for r in returns)
     summary = dict(name=name, strategy=strategy_name or ("限价回调" if discount else "趋势回调"), start=min(changes), end=max(changes),
-                   discountPct=float(discount * 100), targetPct=float(take_profit * 100), stopPct=float(stop_loss * 100),
+                   discountPct=float(discount * 100), targetPct=None if take_profit is None else float(take_profit * 100), stopPct=float(stop_loss * 100),
                    costPct=COST * 100, wins=wins, closed=len(trades), openPositions=open_positions,
                    meanPct=mean(returns) * 100 if returns else None, returnPct=(equity / capital - 1) * 100,
                    drawdownPct=drawdown * 100, stocks=stock_list)
