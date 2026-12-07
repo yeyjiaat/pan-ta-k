@@ -2,9 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import { chartPoint, dragOffset, zoomWindow } from './chart-window.js'
 
+import { visibleTradeMarkers } from './trade-markers.js'
 import { calculateMacd, signedIndicator } from './macd.js'
 
-const props = defineProps({ candles: { type: Array, required: true } })
+const props = defineProps({
+  candles: { type: Array, required: true },
+  trades: { type: Array, default: () => [] },
+  focusedTrade: Object,
+})
 const periods = [5, 10, 20, 30]
 const colors = ['#58dcc8', '#f0b96d', '#a4aff6', '#e296c1']
 const up = '#f27b71'
@@ -71,6 +76,20 @@ const geometry = computed(() => {
     dif: path(bar => bar.dif, macdY), signal: path(bar => bar.signal, macdY),
   }
 })
+
+const markers = computed(() => visibleTradeMarkers(geometry.value.bars, props.trades))
+
+function focusOn(date) {
+  const index = props.candles.findIndex(bar => bar.date === date)
+  if (index < 0) return
+  const count = Math.min(40, props.candles.length)
+  visibleCount.value = count
+  endOffset.value = Math.max(0, Math.min(props.candles.length - count,
+    props.candles.length - index - Math.ceil(count / 2)))
+  hover.value = null
+}
+
+defineExpose({ focusOn })
 
 const active = computed(() => {
   const { bars, step } = geometry.value
@@ -203,6 +222,16 @@ function pan(direction) {
       <path v-for="(path, index) in geometry.averages" :key="index" :d="path" :stroke="colors[index]" fill="none" stroke-width="1.4" />
       <path :d="geometry.dif" :stroke="colors[0]" fill="none" stroke-width="1.3" />
       <path :d="geometry.signal" :stroke="colors[1]" fill="none" stroke-width="1.3" />
+      <g v-for="m in markers" :key="m.key" :class="['trade-marker', m.buy ? 'marker-buy' : 'marker-sell']"
+         :transform="`translate(${geometry.x(m.index)},0)`">
+        <title>{{ m.trades.map(t => t.date + (m.buy ? ' 买入 ¥' : ' 卖出 ¥') + price(t.price)).join(' / ') }}</title>
+        <circle v-if="m.trades.includes(focusedTrade)" class="marker-focus" cx="0"
+                :cy="geometry.y(focusedTrade.price)" r="5.5" />
+        <circle v-for="(trade, i) in m.trades" :key="i" cx="0" :cy="geometry.y(trade.price)" r="2.6" />
+        <text text-anchor="middle" :y="m.buy ? geometry.y(geometry.bars[m.index].low) + 15 : geometry.y(geometry.bars[m.index].high) - 7">
+          {{ m.buy ? 'B' : 'S' }}{{ m.trades.length > 1 ? '×' + m.trades.length : '' }}
+        </text>
+      </g>
       <g v-if="hover" stroke="#97a9a2" stroke-dasharray="4 4" pointer-events="none" aria-hidden="true">
         <line :x1="hover.x" :x2="hover.x" y1="24" y2="440" />
         <line :x1="left" :x2="right" :y1="hover.y" :y2="hover.y" />

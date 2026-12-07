@@ -141,3 +141,16 @@ dialog.settlement::backdrop { background: rgb(12 32 26 / 55%); }
 .snapshot-picker { margin: 0 0 16px; font-size: 14px; color: var(--muted); }
 .snapshot-picker summary { width: fit-content; cursor: pointer; }
 .snapshot-picker form { margin-top: 10px; }
+
+.stock-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 12px 0; }
+.stock-picker select { padding: 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+.market-svg .marker-buy { color: #ff827e; }
+.market-svg .marker-sell { color: #4ce39c; }
+.market-svg .trade-marker text { fill: currentColor; font-weight: 800; font-size: 14px; stroke: #11231f; stroke-width: 3px; paint-order: stroke; }
+.market-svg .trade-marker circle { fill: currentColor; stroke: #11231f; stroke-width: 1px; }
+.selected-fill { background: #edf5f1; }
+
+.market-svg .trade-marker .marker-focus { fill: none; stroke: #fff; stroke-width: 1.5px; }
+@media (max-width: 700px) {
+  .market-svg .trade-marker text { font-size: 23px; }
+}
