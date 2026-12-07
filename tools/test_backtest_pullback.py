@@ -68,3 +68,12 @@ class ExecutionTest(unittest.TestCase):
         self.assertEqual(pending, 0)
         self.assertEqual(trades[0][1:6], ("0060", "0061", 98, 98.98, "止盈"))
         self.assertAlmostEqual(trades[0][-1], 98.98*(1-COST)/(98*(1+COST))-1)
+
+class PositionSizingTest(unittest.TestCase):
+    def test_cash_reserve_and_net_equity_include_open_lot(self):
+        bars = [Bar(str(i), c, c, c, c, 100) for i, c in enumerate([100, 100, 99])]
+        fills = []
+        trades, marks, pending = simulate("000001", bars, "1", "2", buy_days={"1"},
+                                         position_fraction=.25, fills=fills)
+        self.assertEqual((trades, pending, fills[0]["shares"]), ([], 1, 2400))
+        self.assertAlmostEqual(marks["2"], 1_000_000 - 2400 * 100 * (1 + COST) + 2400 * 99)

@@ -79,7 +79,9 @@ def buy_order(bar, previous, discount):
 
 
 def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
-             stop_loss=Decimal("0.045"), volume_exit=False, max_hold=10, fills=None, buy_days=None):
+             stop_loss=Decimal("0.045"), volume_exit=False, max_hold=10, position_fraction=1.0, fills=None, buy_days=None):
+    if not 0 < position_fraction <= 1:
+        raise ValueError("单股资金使用比例须在 (0, 1] 内")
     cash, shares, entry_index = START_CASH, 0, 0
     entry_price = 0
     pending_volume_exit = False
@@ -111,7 +113,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
                 fill = buy_order(bar, bars[i-1].close, discount)
                 if fill is not None:
                     entry_price = fill
-                    shares = int(cash / (entry_price * (1 + COST) * 100)) * 100
+                    shares = int(cash * position_fraction / (entry_price * (1 + COST) * 100)) * 100
                     entry_index = i
                     cash -= shares * entry_price * (1 + COST)
                     if shares and fills is not None:
@@ -126,7 +128,8 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
 
 
 def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
-           stop_loss=Decimal("0.045"), volume_exit=False, buy_dates=None, include_payoff=False, max_hold=10, curve=False):
+           stop_loss=Decimal("0.045"), volume_exit=False, buy_dates=None, include_payoff=False, max_hold=10, curve=False,
+           position_fraction=1.0):
     changes = defaultdict(float)
     trades = []
     open_positions = 0
@@ -135,7 +138,7 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     names = dict(csv.reader((ROOT / "backend/src/main/resources/stocks.csv").read_text().splitlines()))
     for code, bars in pool.items():
         fills = []
-        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, stop_loss=stop_loss, volume_exit=volume_exit, max_hold=max_hold, fills=fills,
+        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, stop_loss=stop_loss, volume_exit=volume_exit, max_hold=max_hold, position_fraction=position_fraction, fills=fills,
                                          buy_days=None if buy_dates is None else buy_dates[code])
         candles = [dict(date=b.day, open=b.opening, high=b.high, low=b.low, close=b.close, volume=b.volume)
                    for b in bars if start <= b.day <= end]
