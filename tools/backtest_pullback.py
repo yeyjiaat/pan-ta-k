@@ -27,11 +27,11 @@ class Bar:
     volume: int
 
 
-def load(code):
-    rows = json.loads((CACHE / (code + ".json")).read_text())
+def load(code, cache=CACHE, *, allow_empty=False):
+    rows = json.loads((cache / (code + ".json")).read_text())
     bars = [Bar(row["day"], *(float(row[key]) for key in ("open", "high", "low", "close")),
                 int(row["volume"])) for row in rows]
-    if not bars or any(a.day >= b.day for a, b in zip(bars, bars[1:])):
+    if (not bars and not allow_empty) or any(a.day >= b.day for a, b in zip(bars, bars[1:])):
         raise ValueError(f"{code} 缺少按日期升序的行情")
     if any(not 0 < b.low <= min(b.opening, b.close) <= max(b.opening, b.close) <= b.high
            or b.volume < 0 for b in bars):
@@ -78,7 +78,7 @@ def buy_order(bar, previous, discount):
     return limit if bar.low < limit else None
 
 
-def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015"), *, fills=None):
+def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015"), *, fills=None, buy_days=None):
     cash, shares, entry_index = START_CASH, 0, 0
     entry_price = 0
     trades, marks = [], {}
@@ -99,7 +99,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
                                           reason=reason, returnPct=net * 100))
                     cash += shares * price * (1 - COST)
                     shares = 0
-            elif entry_signal(bars, i):
+            elif (entry_signal(bars, i) if buy_days is None else bar.day in buy_days):
                 fill = buy_order(bar, bars[i-1].close, discount)
                 if fill is not None:
                     entry_price = fill
@@ -112,7 +112,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
     return trades, marks, int(shares > 0)
 
 
-def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015")):
+def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015"), *, buy_dates=None):
     changes = defaultdict(float)
     trades = []
     open_positions = 0
@@ -121,7 +121,8 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     names = dict(csv.reader((ROOT / "backend/src/main/resources/stocks.csv").read_text().splitlines()))
     for code, bars in pool.items():
         fills = []
-        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, fills=fills)
+        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, fills=fills,
+                                         buy_days=None if buy_dates is None else buy_dates[code])
         candles = [dict(date=b.day, open=b.opening, high=b.high, low=b.low, close=b.close, volume=b.volume)
                    for b in bars if start <= b.day <= end]
         stock_records[code] = dict(candles=candles, trades=fills)
@@ -168,11 +169,11 @@ def reaches_target(wins, count):
     return count > 0 and wins * 5 >= count * 4
 
 
-def load_pool():
+def load_pool(cache=CACHE, *, allow_empty=False):
     codes = [line.split(",")[0] for line in (ROOT / "backend/src/main/resources/stocks.csv").read_text().splitlines()]
     if len(codes) != 50 or len(set(codes)) != 50:
         raise ValueError("预期固定 50 只股票")
-    return {code: load(code) for code in codes}
+    return {code: load(code, cache, allow_empty=allow_empty) for code in codes}
 
 
 def main():
