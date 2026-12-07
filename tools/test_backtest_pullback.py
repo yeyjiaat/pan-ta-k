@@ -35,6 +35,17 @@ class ExecutionTest(unittest.TestCase):
                                     stop_loss=Decimal(".025"), buy_days={"1"})
             self.assertEqual(trades[0][4:6], expected)
 
+    def test_volume_exit_waits_for_next_tradable_open(self):
+        bars = [Bar(str(i).zfill(2), 100, 101, 99, 100, 100) for i in range(5)]
+        bars += [Bar("05", 100, 101, 96, 97, 150),
+                 Bar("06", 86, 88, 85, 87, 100), Bar("07", 88, 90, 85, 89, 100)]
+        def run(series):
+            return simulate("000001", series, "05", "07", buy_days={"05"}, volume_exit=True)[0]
+        self.assertEqual(run(bars[:6]), [])
+        self.assertEqual(run(bars)[0][2:6], ("07", 100, 88, "放量下跌后开盘卖出"))
+        bars[5] = Bar("05", 100, 101, 96, 97, 149)
+        self.assertEqual(run(bars)[0][5], "开盘止损")
+
     def test_end_of_window_does_not_invent_a_sale(self):
         bars = [Bar(str(i).zfill(4), c, c, c, c, 100)
                 for i, c in enumerate([90] * 57 + [105, 103, 100, 100])]
