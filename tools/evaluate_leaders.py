@@ -42,11 +42,11 @@ def dip_signals(pool, decline):
             for code, bars in pool.items()}
 
 
-def score(pool, signals, discount, target, hold):
+def score(pool, signals, discount, target, hold, *, stop_loss=Decimal(".03"), stress_test=False):
     changes = defaultdict(float)
     returns = []
     for code, bars in pool.items():
-        deals, marks, _ = simulate(code, bars, *DEVELOP, discount, target, stop_loss=Decimal(".03"),
+        deals, marks, _ = simulate(code, bars, *DEVELOP, discount, target, stop_loss=stop_loss,
                                    volume_exit=True, max_hold=hold, buy_days=signals[code])
         returns.extend(t[-1] for t in deals)
         last = START_CASH
@@ -54,7 +54,12 @@ def score(pool, signals, discount, target, hold):
             changes[day] += amount - last
             last = amount
     stats = curve_stats(changes, START_CASH * len(pool))
-    return (stats["equityCurve"][-1][1], payoff_ratio(returns), stats["ulcerPct"], stats["underwaterDays"], len(returns))
+    result = (stats["equityCurve"][-1][1], payoff_ratio(returns), stats["ulcerPct"], stats["underwaterDays"], len(returns))
+    if stress_test:
+        gains = sorted((r for r in returns if r > 0), reverse=True)
+        losses = [r for r in returns if r < 0]
+        return (*result, payoff_ratio(gains[5:] + losses))
+    return result
 
 
 def main():
@@ -87,22 +92,7 @@ def main():
     chosen = select(rows)
     print("强势回调候选", chosen)
     size, discount, target, hold = chosen[:4]
-    windows = [(pool, *DEVELOP, "开发期"), (pool, SPLIT, END, "近期")]
-    for path, start, end, label in [(args.cache_2017,"2017-01-01","2019-12-31","2017–19"),
-                                    (args.cache_2012,"2012-01-01","2015-12-31","2012–15")]:
-        if path:
-            older = load_pool(path, allow_empty=True)
-            if not any(start <= b.day <= end for bars in older.values() for b in bars):
-                parser.error(f"行情没有覆盖 {label}")
-            windows.append((older,start,end,label))
-    if args.cache_2017 and args.cache_2012:
-        # 2016 年此前只作预热，本轮锁定规则后单独回放，拼接 2015 年用于指标预热。
-        recent_older = windows[-2][0]
-        early_older = windows[-1][0]
-        check = {code: [b for b in early_older[code] if b.day < "2016"]
-                       + [b for b in recent_older[code] if "2016" <= b.day < "2017"] for code in pool}
-        if any(b.day.startswith("2016") for bars in check.values() for b in bars):
-            windows.append((check, "2016-01-01", "2016-12-31", "2016单年检验"))
+    windows = research_windows(pool, args.cache_2017, args.cache_2012)
     for bars,start,end,label in windows:
         report(bars,start,end,f"强势回调·{label}·前{size}·最长{hold}根",discount,target,
                stop_loss=Decimal(".03"),volume_exit=True,max_hold=hold,buy_dates=leader_signals(bars,size),
@@ -113,6 +103,26 @@ def main():
                include_payoff=True,curve=True)
         report(bars,start,end,f"普跌回调曲线对照·{label}",Decimal(".03"),Decimal(".12"),
                stop_loss=Decimal(".03"),volume_exit=True,buy_dates=buy_dates(bars,False),include_payoff=True,curve=True)
+
+
+def research_windows(pool, cache_2017, cache_2012):
+    windows = [(pool, *DEVELOP, "开发期"), (pool, SPLIT, END, "近期")]
+    for path, start, end, label in [(cache_2017,"2017-01-01","2019-12-31","2017–19"),
+                                    (cache_2012,"2012-01-01","2015-12-31","2012–15")]:
+        if path:
+            older = load_pool(path, allow_empty=True)
+            if not any(start <= b.day <= end for bars in older.values() for b in bars):
+                parser.error(f"行情没有覆盖 {label}")
+            windows.append((older,start,end,label))
+    if cache_2017 and cache_2012:
+        # 2016 年此前只作预热，本轮锁定规则后单独回放，拼接 2015 年用于指标预热。
+        recent_older = windows[-2][0]
+        early_older = windows[-1][0]
+        check = {code: [b for b in early_older[code] if b.day < "2016"]
+                       + [b for b in recent_older[code] if "2016" <= b.day < "2017"] for code in pool}
+        if any(b.day.startswith("2016") for bars in check.values() for b in bars):
+            windows.append((check, "2016-01-01", "2016-12-31", "2016单年检验"))
+    return windows
 
 
 def select(rows):
