@@ -61,7 +61,7 @@ def exit_order(bar, entry, age, take_profit=Decimal("0.015"), stop_loss=Decimal(
         return stop, "止损"
     if bar.high > target:  # 仅触及限价不能保证排队成交。
         return target, "止盈"
-    if age >= max_hold:
+    if max_hold is not None and age >= max_hold:
         return bar.close, "到期收盘"
     return None
 
@@ -129,7 +129,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
 
 def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
            stop_loss=Decimal("0.045"), volume_exit=False, buy_dates=None, include_payoff=False, max_hold=10, curve=False,
-           position_fraction=1.0):
+           position_fraction=1.0, strategy_name=None):
     changes = defaultdict(float)
     trades = []
     open_positions = 0
@@ -166,7 +166,7 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
             writer.writerow([*fields, round(net * 100, 6)])
     returns = [t[-1] for t in trades]
     wins = sum(r > 0 for r in returns)
-    summary = dict(name=name, strategy="限价回调" if discount else "趋势回调", start=min(changes), end=max(changes),
+    summary = dict(name=name, strategy=strategy_name or ("限价回调" if discount else "趋势回调"), start=min(changes), end=max(changes),
                    discountPct=float(discount * 100), targetPct=float(take_profit * 100), stopPct=float(stop_loss * 100),
                    costPct=COST * 100, wins=wins, closed=len(trades), openPositions=open_positions,
                    meanPct=mean(returns) * 100 if returns else None, returnPct=(equity / capital - 1) * 100,
