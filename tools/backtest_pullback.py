@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from pathlib import Path
 from statistics import mean
+from strategy_archive import write_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "backend/data/market"
@@ -77,7 +78,7 @@ def buy_order(bar, previous, discount):
     return limit if bar.low < limit else None
 
 
-def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015")):
+def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015"), *, fills=None):
     cash, shares, entry_index = START_CASH, 0, 0
     entry_price = 0
     trades, marks = [], {}
@@ -93,6 +94,9 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
                     entry_bar = bars[entry_index]
                     net = price * (1 - COST) / (entry_price * (1 + COST)) - 1
                     trades.append((code, entry_bar.day, bar.day, entry_price, price, reason, net))
+                    if fills is not None:
+                        fills.append(dict(side="SELL", date=bar.day, price=price, shares=shares,
+                                          reason=reason, returnPct=net * 100))
                     cash += shares * price * (1 - COST)
                     shares = 0
             elif entry_signal(bars, i):
@@ -102,6 +106,8 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
                     shares = int(cash / (entry_price * (1 + COST) * 100)) * 100
                     entry_index = i
                     cash -= shares * entry_price * (1 + COST)
+                    if shares and fills is not None:
+                        fills.append(dict(side="BUY", date=bar.day, price=entry_price, shares=shares))
         marks[bar.day] = cash + shares * bar.close
     return trades, marks, int(shares > 0)
 
@@ -110,8 +116,17 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     changes = defaultdict(float)
     trades = []
     open_positions = 0
+    stock_records = {}
+    stock_list = []
+    names = dict(csv.reader((ROOT / "backend/src/main/resources/stocks.csv").read_text().splitlines()))
     for code, bars in pool.items():
-        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit)
+        fills = []
+        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, fills=fills)
+        candles = [dict(date=b.day, open=b.opening, high=b.high, low=b.low, close=b.close, volume=b.volume)
+                   for b in bars if start <= b.day <= end]
+        stock_records[code] = dict(candles=candles, trades=fills)
+        stock_list.append(dict(code=code, name=names[code], buys=len(deals) + pending,
+                               sells=len(deals), wins=sum(t[-1] > 0 for t in deals)))
         trades.extend(deals)
         open_positions += pending
         last = START_CASH
@@ -133,6 +148,12 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
             writer.writerow([*fields, round(net * 100, 6)])
     returns = [t[-1] for t in trades]
     wins = sum(r > 0 for r in returns)
+    summary = dict(name=name, strategy="限价回调" if discount else "趋势回调", start=min(changes), end=max(changes),
+                   discountPct=float(discount * 100), targetPct=float(take_profit * 100), stopPct=4.5,
+                   costPct=COST * 100, wins=wins, closed=len(trades), openPositions=open_positions,
+                   meanPct=mean(returns) * 100 if returns else None, returnPct=(equity / capital - 1) * 100,
+                   drawdownPct=drawdown * 100, stocks=stock_list)
+    write_archive(ROOT / "backend/data/strategy-history", summary, stock_records)
     print(name, "行情区间", min(changes), max(changes),
           "盈利/平仓", f"{wins}/{len(trades)}", "胜率", f"{wins / len(trades):.2%}" if trades else "—",
           "交易均值", f"{mean(returns):.3%}" if trades else "—",

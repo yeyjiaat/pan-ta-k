@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import StrategyHistory from './StrategyHistory.vue'
 import { signedPercent } from './personal.js'
 
 const props = defineProps({ api: { type: Object, required: true } })
@@ -34,7 +35,8 @@ onMounted(load)
     <button class="outline" :disabled="loading || !!opening" @click="load">刷新记录</button>
   </div>
   <div v-if="error" class="error" role="alert">{{ error }}</div>
-  <section class="panel" aria-label="训练记录" :aria-busy="loading">
+  <StrategyHistory :api="api" />
+  <section class="panel review" aria-label="训练记录" :aria-busy="loading">
     <div class="panel-title"><h2>我的训练</h2><span v-if="rounds">{{ rounds.length }} 局</span></div>
     <p v-if="loading && !rounds" class="empty" role="status">正在加载训练记录…</p>
     <p v-else-if="rounds?.length === 0" class="empty">还没有训练记录。开始一局盲盘后，可在这里续练。</p>

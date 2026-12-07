@@ -8,8 +8,12 @@ const props = defineProps({
   storage: Object,
 })
 const { request } = props.api
-const page = ref('training')
 const pages = { training: '盘感训练', history: '训练历史', signals: '尾盘提示' }
+function currentPage() {
+  const name = window.location.hash.slice(1)
+  return Object.hasOwn(pages, name) ? name : 'training'
+}
+const page = ref(currentPage())
 let operation = 0
 
 const round = ref(null)
@@ -53,7 +57,7 @@ function openFromHistory(value) {
   operation++
   busy.value = false
   error.value = ''
-  page.value = 'training'
+  visit('training')
   setRound(value, true)
 }
 
@@ -125,11 +129,27 @@ function shortcut(event) {
   if (key === 's' && round.value.shares > 0) act('sell')
 }
 
+function visit(name) {
+  showImport.value = false
+  page.value = name
+  window.location.hash = name
+}
+
+function syncPage() {
+  page.value = currentPage()
+  showImport.value = false
+  if (page.value === 'training' && !round.value && !busy.value) start()
+}
+
 onMounted(() => {
-  start()
+  syncPage()
+  window.addEventListener('hashchange', syncPage)
   window.addEventListener('keydown', shortcut)
 })
-onUnmounted(() => window.removeEventListener('keydown', shortcut))
+onUnmounted(() => {
+  window.removeEventListener('keydown', shortcut)
+  window.removeEventListener('hashchange', syncPage)
+})
 </script>
 
 <template>
@@ -138,7 +158,7 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
       <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>盘它K</span></div>
       <nav class="page-nav" aria-label="主导航">
         <button v-for="(name, key) in pages" :key="key" :aria-current="page === key ? 'page' : undefined"
-                @click="page = key; showImport = false">{{ name }}</button>
+                @click="visit(key)">{{ name }}</button>
       </nav>
       <button v-if="page === 'training'" class="outline import-trigger" @click="showImport = !showImport" :aria-expanded="showImport">导入行情</button>
     </header>
@@ -177,7 +197,7 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
         </div>
 
         <div class="workspace">
-          <MarketChart :candles="round.candles" />
+          <MarketChart :candles="round.candles" :trades="round.trades" />
 
           <aside class="controls" aria-label="训练控制">
             <section class="panel progress-panel">
