@@ -45,7 +45,7 @@ def entry_signal(bars, i):
             and bars[i-1].close > mean(b.close for b in bars[i-60:i]))
 
 
-def exit_order(bar, entry, age, take_profit=Decimal("0.015"), stop_loss=Decimal("0.045")):
+def exit_order(bar, entry, age, take_profit=Decimal("0.015"), stop_loss=Decimal("0.045"), max_hold=10):
     # age=0 是买入当天；从下一根起才允许卖出。日内先后未知时按止损先触发。
     if age == 0:
         return None
@@ -61,7 +61,7 @@ def exit_order(bar, entry, age, take_profit=Decimal("0.015"), stop_loss=Decimal(
         return stop, "止损"
     if bar.high > target:  # 仅触及限价不能保证排队成交。
         return target, "止盈"
-    if age >= 10:
+    if age >= max_hold:
         return bar.close, "到期收盘"
     return None
 
@@ -79,7 +79,7 @@ def buy_order(bar, previous, discount):
 
 
 def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
-             stop_loss=Decimal("0.045"), volume_exit=False, fills=None, buy_days=None):
+             stop_loss=Decimal("0.045"), volume_exit=False, max_hold=10, fills=None, buy_days=None):
     cash, shares, entry_index = START_CASH, 0, 0
     entry_price = 0
     pending_volume_exit = False
@@ -95,7 +95,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
                     if pending_volume_exit:
                         order = bar.opening, "放量下跌后开盘卖出"
                     else:
-                        order = exit_order(bar, entry_price, i - entry_index, take_profit, stop_loss)
+                        order = exit_order(bar, entry_price, i - entry_index, take_profit, stop_loss, max_hold)
                 if order:
                     price, reason = order
                     entry_bar = bars[entry_index]
@@ -126,7 +126,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
 
 
 def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
-           stop_loss=Decimal("0.045"), volume_exit=False, buy_dates=None, include_payoff=False):
+           stop_loss=Decimal("0.045"), volume_exit=False, buy_dates=None, include_payoff=False, max_hold=10, curve=False):
     changes = defaultdict(float)
     trades = []
     open_positions = 0
@@ -135,7 +135,7 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     names = dict(csv.reader((ROOT / "backend/src/main/resources/stocks.csv").read_text().splitlines()))
     for code, bars in pool.items():
         fills = []
-        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, stop_loss=stop_loss, volume_exit=volume_exit, fills=fills,
+        deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, stop_loss=stop_loss, volume_exit=volume_exit, max_hold=max_hold, fills=fills,
                                          buy_days=None if buy_dates is None else buy_dates[code])
         candles = [dict(date=b.day, open=b.opening, high=b.high, low=b.low, close=b.close, volume=b.volume)
                    for b in bars if start <= b.day <= end]
@@ -170,6 +170,8 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
                    drawdownPct=drawdown * 100, stocks=stock_list)
     if include_payoff:
         summary["payoffRatio"] = payoff_ratio(returns)
+    if curve:
+        summary.update(curve_stats(changes, capital))
     write_archive(ROOT / "backend/data/strategy-history", summary, stock_records)
     print(name, "行情区间", min(changes), max(changes),
           "盈利/平仓", f"{wins}/{len(trades)}", "胜率", f"{wins / len(trades):.2%}" if trades else "—",
@@ -179,6 +181,23 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     for year in sorted({t[2][:4] for t in trades}):
         annual = [t[-1] for t in trades if t[2][:4] == year]
         print(year, sum(r > 0 for r in annual), "/", len(annual))
+
+
+def curve_stats(changes, capital):
+    equity = peak = capital
+    duration = longest = 0
+    squares = 0.0
+    points = []
+    for day, change in sorted(changes.items()):
+        equity += change
+        peak = max(peak, equity)
+        drawdown = 100 * (1 - equity / peak)
+        duration = duration + 1 if drawdown > 1e-9 else 0
+        longest = max(longest, duration)
+        squares += drawdown ** 2
+        points.append([day, round(100 * (equity / capital - 1), 6)])
+    return dict(equityCurve=points, underwaterDays=longest,
+                ulcerPct=(squares / len(points)) ** .5 if points else 0)
 
 
 def payoff_ratio(returns):
