@@ -52,12 +52,12 @@ def exit_order(bar, entry, age, take_profit=Decimal("0.015"), stop_loss=Decimal(
     tick = Decimal("0.01")
     cost = Decimal(str(entry))
     target = None if take_profit is None else float((cost * (1 + take_profit)).quantize(tick, rounding=ROUND_CEILING))
-    stop = float((cost * (1 - stop_loss)).quantize(tick, rounding=ROUND_FLOOR))
-    if bar.opening <= stop:
+    stop = None if stop_loss is None else float((cost * (1 - stop_loss)).quantize(tick, rounding=ROUND_FLOOR))
+    if stop is not None and bar.opening <= stop:
         return bar.opening, "开盘止损"
     if target is not None and bar.opening >= target:
         return bar.opening, "开盘止盈"
-    if bar.low <= stop:
+    if stop is not None and bar.low <= stop:
         return stop, "止损"
     if target is not None and bar.high > target:  # 仅触及限价不能保证排队成交。
         return target, "止盈"
@@ -79,7 +79,7 @@ def buy_order(bar, previous, discount):
 
 
 def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
-             stop_loss=Decimal("0.045"), volume_exit=False, max_hold=10, position_fraction=1.0, fills=None, buy_days=None, close_exits=None):
+             stop_loss=Decimal("0.045"), volume_exit=False, max_hold=10, position_fraction=1.0, fills=None, buy_days=None, close_exits=None, close_exit_min_age=0):
     if not 0 < position_fraction <= 1:
         raise ValueError("单股资金使用比例须在 (0, 1] 内")
     cash, shares, entry_index = START_CASH, 0, 0
@@ -123,7 +123,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
             prior_volumes = [b.volume for b in bars[i-5:i]]
             if min(prior_volumes) > 0 and bar.volume * 10 >= 3 * sum(prior_volumes):
                 pending_exit = "放量下跌后开盘卖出"
-        if shares and close_exits and bar.day in close_exits:
+        if shares and close_exits and i - entry_index >= close_exit_min_age and bar.day in close_exits:
             pending_exit = close_exits[bar.day]
         marks[bar.day] = cash + shares * bar.close
     return trades, marks, int(shares > 0)
@@ -131,7 +131,7 @@ def simulate(code, bars, start, end, discount=Decimal("0"), take_profit=Decimal(
 
 def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0.015"), *,
            stop_loss=Decimal("0.045"), volume_exit=False, buy_dates=None, include_payoff=False, max_hold=10, curve=False,
-           position_fraction=1.0, strategy_name=None, close_exits=None):
+           position_fraction=1.0, strategy_name=None, close_exits=None, close_exit_min_age=0, exit_label=None):
     changes = defaultdict(float)
     trades = []
     open_positions = 0
@@ -142,7 +142,7 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
         fills = []
         deals, marks, pending = simulate(code, bars, start, end, discount, take_profit, stop_loss=stop_loss, volume_exit=volume_exit, max_hold=max_hold, position_fraction=position_fraction, fills=fills,
                                          buy_days=None if buy_dates is None else buy_dates[code],
-                                         close_exits=None if close_exits is None else close_exits[code])
+                                         close_exits=None if close_exits is None else close_exits[code], close_exit_min_age=close_exit_min_age)
         candles = [dict(date=b.day, open=b.opening, high=b.high, low=b.low, close=b.close, volume=b.volume)
                    for b in bars if start <= b.day <= end]
         stock_records[code] = dict(candles=candles, trades=fills)
@@ -170,10 +170,12 @@ def report(pool, start, end, name, discount=Decimal("0"), take_profit=Decimal("0
     returns = [t[-1] for t in trades]
     wins = sum(r > 0 for r in returns)
     summary = dict(name=name, strategy=strategy_name or ("限价回调" if discount else "趋势回调"), start=min(changes), end=max(changes),
-                   discountPct=float(discount * 100), targetPct=None if take_profit is None else float(take_profit * 100), stopPct=float(stop_loss * 100),
+                   discountPct=float(discount * 100), targetPct=None if take_profit is None else float(take_profit * 100), stopPct=None if stop_loss is None else float(stop_loss * 100),
                    costPct=COST * 100, wins=wins, closed=len(trades), openPositions=open_positions,
                    meanPct=mean(returns) * 100 if returns else None, returnPct=(equity / capital - 1) * 100,
                    drawdownPct=drawdown * 100, stocks=stock_list)
+    if exit_label:
+        summary["exitLabel"] = exit_label
     if include_payoff:
         summary["payoffRatio"] = payoff_ratio(returns)
     if curve:
