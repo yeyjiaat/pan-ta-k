@@ -32,6 +32,7 @@ class TrainingTest {
 
     @DynamicPropertySource
     static void localQuotes(DynamicPropertyRegistry registry) {
+        registry.add("pantak.stock-list", () -> "classpath:stocks.csv");
         registry.add("pantak.market-cache", () -> quotes.toString());
     }
 

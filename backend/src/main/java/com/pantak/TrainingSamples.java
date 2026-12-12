@@ -1,13 +1,8 @@
 package com.pantak;
 
-import java.io.IOException;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
-import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -15,18 +10,19 @@ import org.springframework.stereotype.Component;
 class TrainingSamples {
     private static final Pattern SYMBOL_CODE = Pattern.compile("（([0-9]{6})）$");
     private final JdbcTemplate db;
-    private final Set<String> pool;
 
-    TrainingSamples(JdbcTemplate db) throws IOException {
+
+    private final StockUniverse universe;
+
+    TrainingSamples(JdbcTemplate db, StockUniverse universe) {
         this.db = db;
-        this.pool = new ClassPathResource("stocks.csv").getContentAsString(StandardCharsets.UTF_8)
-            .lines().map(line -> line.split(",", 2)[0]).collect(Collectors.toUnmodifiableSet());
+        this.universe = universe;
     }
 
     private String code(MarketData market) {
         if (market.demoIndex() != HistoricalMarket.SOURCE_ID) return null;
         var matcher = SYMBOL_CODE.matcher(market.symbol());
-        return matcher.find() && pool.contains(matcher.group(1)) ? matcher.group(1) : null;
+        return matcher.find() && universe.names.containsKey(matcher.group(1)) ? matcher.group(1) : null;
     }
 
     void reveal(String profile, TrainingRound round) {

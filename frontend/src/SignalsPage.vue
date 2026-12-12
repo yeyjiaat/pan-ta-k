@@ -71,7 +71,7 @@ onUnmounted(() => {
 
 <template>
   <div class="page-heading">
-    <div><h1>尾盘提示</h1><p class="subtitle">交易日 14:50–14:59，在 50 只股票中匹配你的历史买点。</p></div>
+    <div><h1>尾盘提示</h1><p class="subtitle">交易日 14:50–14:59，在沪深京 A 股中匹配你的历史买点。</p></div>
     <div class="signal-actions">
       <label>查看快照<select :value="selected" @change="selectMinute($event.target.value)">
         <option value="">最近一次扫描</option>

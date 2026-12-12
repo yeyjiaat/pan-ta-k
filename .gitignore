@@ -13,3 +13,4 @@ backend/data/
 !.env.example
 
 .local-run/
+__pycache__/

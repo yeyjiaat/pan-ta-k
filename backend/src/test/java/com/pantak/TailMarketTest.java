@@ -24,8 +24,12 @@ class TailMarketTest {
     private final List<TailMarket> markets = new ArrayList<>();
     @AfterEach void closeMarkets() { markets.forEach(TailMarket::shutdown); }
 
+    private StockUniverse fixture() throws IOException {
+        return new StockUniverse(new org.springframework.core.io.ClassPathResource("stocks.csv"));
+    }
+
     private TailMarket market(TailFeed.Get get, Clock clock) throws IOException {
-        var market = new TailMarket(json, get, clock);
+        var market = new TailMarket(json, get, clock, fixture());
         markets.add(market);
         return market;
     }
@@ -144,7 +148,7 @@ class TailMarketTest {
                 catch (InterruptedException e) { throw new IOException(e); }
             }
             return get(uri);
-        },clock);
+        },clock,fixture());
         try {
             snapshot = row("sh601398","14:51:01","00","9","10",5);
             market.warmHistory();
