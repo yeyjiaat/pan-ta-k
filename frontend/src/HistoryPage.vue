@@ -1,5 +1,6 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import TradeReturnCell from './TradeReturnCell.vue'
 import MarketChart from './MarketChart.vue'
 import StrategyHistory from './StrategyHistory.vue'
 import { signedPercent } from './personal.js'
@@ -104,10 +105,10 @@ onUnmounted(() => detailRequest?.abort())
     <h3>本局成交 · {{ review.trades.length }} 笔</h3>
     <p v-if="!review.trades.length" class="empty">本局还没有买卖记录。</p>
     <div v-else class="table-wrap"><table>
-      <thead><tr><th>成交日期</th><th>方向</th><th>成交价</th><th>股数</th><th>图上定位</th></tr></thead>
+      <thead><tr><th>成交日期</th><th>方向</th><th>成交价</th><th>本笔盈亏</th><th>股数</th><th>图上定位</th></tr></thead>
       <tbody><tr v-for="(trade, i) in review.trades" :key="i" :class="{ 'selected-fill': selectedIndex === i }">
         <td>{{ trade.date }}</td><td><b :class="trade.side === 'BUY' ? 'positive' : 'negative'">{{ trade.side === 'BUY' ? 'B 买入' : 'S 卖出' }}</b></td>
-        <td>¥{{ trade.price }}</td><td>{{ trade.shares }}</td>
+        <td>¥{{ trade.price }}</td><TradeReturnCell :trade="trade" :previous="review.trades[i - 1]" /><td>{{ trade.shares }}</td>
         <td><button class="outline" :aria-pressed="selectedIndex === i" @click="locate(i)">定位</button></td>
       </tr></tbody>
     </table></div>

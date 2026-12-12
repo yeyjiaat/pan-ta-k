@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import TradeReturnCell from './TradeReturnCell.vue'
 import MarketChart from './MarketChart.vue'
 import HistoryPage from './HistoryPage.vue'
 import SignalsPage from './SignalsPage.vue'
@@ -260,10 +261,10 @@ onUnmounted(() => {
           <p v-if="!round.trades.length" class="empty">本局还没有模拟成交。</p>
           <div v-else class="table-wrap">
             <table>
-              <thead><tr><th>日期</th><th>方向</th><th>收盘价</th><th>股数</th><th>成交金额</th></tr></thead>
+              <thead><tr><th>日期</th><th>方向</th><th>成交价</th><th>本笔盈亏</th><th>股数</th><th>成交金额</th></tr></thead>
               <tbody><tr v-for="(trade, index) in round.trades" :key="index">
                 <td>{{ trade.date }}</td><td :class="trade.side === 'BUY' ? 'positive' : 'negative'">{{ trade.side === 'BUY' ? '买入' : '卖出' }}</td>
-                <td>¥{{ price.format(trade.price) }}</td><td>{{ trade.shares }}</td><td>¥{{ money(trade.amount) }}</td>
+                <td>¥{{ price.format(trade.price) }}</td><TradeReturnCell :trade="trade" :previous="round.trades[index - 1]" /><td>{{ trade.shares }}</td><td>¥{{ money(trade.amount) }}</td>
               </tr></tbody>
             </table>
           </div>
