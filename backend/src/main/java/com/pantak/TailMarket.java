@@ -4,12 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -23,7 +21,7 @@ class TailMarket {
     record Quote(String code, String name, BigDecimal price, LocalDateTime time, String shape, String kind) {}
     private record Month(LocalDate fetched, Map<LocalDate,Boolean> dates) {}
 
-    private final Map<String,String> stocks = new LinkedHashMap<>();
+    private final Map<String,String> stocks;
     private final TailFeed feed;
     private final Clock clock;
     private final Map<YearMonth,Month> months = new ConcurrentHashMap<>();
@@ -32,6 +30,8 @@ class TailMarket {
         thread.setDaemon(true);
         return thread;
     });
+    // 快照与历史预热各用自己的线程池，避免全市场日线下载阻塞盘中报价。
+    private final ExecutorService snapshotWorkers = Executors.newFixedThreadPool(6);
     private final ExecutorService calendarWorker = Executors.newSingleThreadExecutor(task -> {
         var thread = new Thread(task, "tail-market-calendar");
         thread.setDaemon(true);
@@ -48,21 +48,21 @@ class TailMarket {
     private DailyHistory cached;
 
     @Autowired
-    TailMarket(ObjectMapper json) throws IOException {
-        this(json, TailFeed.http(), Clock.system(TailScanner.SHANGHAI));
+    TailMarket(ObjectMapper json, StockUniverse universe) {
+        this(json, TailFeed.http(), Clock.system(TailScanner.SHANGHAI), universe);
     }
 
-    TailMarket(ObjectMapper json, TailFeed.Get get, Clock clock) throws IOException {
+    TailMarket(ObjectMapper json, TailFeed.Get get, Clock clock, StockUniverse universe) {
         this.clock = clock.withZone(TailScanner.SHANGHAI);
         feed = new TailFeed(json, get);
-        for (String line : new ClassPathResource("stocks.csv").getContentAsString(StandardCharsets.UTF_8).lines().toList()) {
-            String[] parts = line.split(",", 2);
-            stocks.put(parts[0], parts[1]);
-        }
+        stocks = universe.names;
     }
+
+    int poolSize() { return stocks.size(); }
 
     @PreDestroy
     void shutdown() {
+        snapshotWorkers.shutdownNow();
         calendarWorker.shutdownNow();
         workers.shutdownNow();
     }
@@ -145,7 +145,7 @@ class TailMarket {
         }
     }
 
-    @Scheduled(cron = "${pantak.history-warmup-cron:0 45-49 14 * * MON-FRI}", zone = "Asia/Shanghai")
+    @Scheduled(cron = "${pantak.history-warmup-cron:0 0 13 * * MON-FRI}", zone = "Asia/Shanghai")
     void warmHistory() {
         // 调度线程立即返回，14:50 首次取价不等待整池下载完毕。
         var today = LocalDate.now(clock);
@@ -154,6 +154,27 @@ class TailMarket {
             var day = daily(today);
             for (var code : stocks.keySet()) history(day,code);
         });
+    }
+
+    private Map<String,String[]> snapshots() throws IOException {
+        var codes = List.copyOf(stocks.keySet());
+        var requests = new ArrayList<CompletableFuture<Map<String,String[]>>>();
+        // 控制单个请求的 URL 长度。单批行情缺失时，其他批次仍可参与匹配。
+        for (int start = 0; start < codes.size(); start += 120) {
+            var batch = new LinkedHashSet<>(codes.subList(start, Math.min(start + 120, codes.size())));
+            requests.add(CompletableFuture.supplyAsync(() -> {
+                try { return feed.snapshots(batch); }
+                catch (IOException failure) { throw new CompletionException(failure); }
+            }, snapshotWorkers));
+        }
+        var result = new HashMap<String,String[]>();
+        int failures = 0;
+        for (var request : requests) {
+            try { result.putAll(request.join()); }
+            catch (CompletionException failure) { failures++; }
+        }
+        if (failures == requests.size()) throw new IOException("盘中行情服务不可用");
+        return result;
     }
 
     Batch scan(LocalDateTime minute) {
@@ -165,7 +186,7 @@ class TailMarket {
         var day = daily(today);
 
         Map<String,String[]> snapshots;
-        try { snapshots = feed.snapshots(stocks.keySet()); }
+        try { snapshots = snapshots(); }
         catch (IOException | RuntimeException e) { return unavailable("盘中行情服务不可用"); }
         // 网络传输可能跨秒；报价与接收时刻比较，但始终限制在本轮分钟内。
         var received = LocalDateTime.now(clock);

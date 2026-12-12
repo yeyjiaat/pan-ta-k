@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { chartPoint, dragOffset, zoomWindow } from './chart-window.js'
 
 import { visibleTradeMarkers } from './trade-markers.js'
+import { bollingerBands } from './bollinger.js'
 import { calculateMacd, signedIndicator } from './macd.js'
 
 const props = defineProps({
@@ -12,6 +13,10 @@ const props = defineProps({
 })
 const periods = [5, 10, 20, 30]
 const colors = ['#58dcc8', '#f0b96d', '#a4aff6', '#e296c1']
+const overlay = ref('ma')
+const overlayLabels = computed(() => overlay.value === 'ma'
+  ? periods.map(period => 'MA' + period)
+  : ['上轨', '中轨', '下轨'])
 const up = '#f27b71'
 const down = '#4ec1a2'
 const visibleCount = ref(300)
@@ -37,7 +42,7 @@ const indicators = computed(() => {
   return props.candles.map((bar, index) => {
     return {
       ...bar, ...macd[index],
-      ma: periods.map(period => index + 1 < period ? null :
+      lines: overlay.value === 'boll' ? bollingerBands(props.candles, index) : periods.map(period => index + 1 < period ? null :
         props.candles.slice(index + 1 - period, index + 1).reduce((sum, item) => sum + item.close, 0) / period),
     }
   })
@@ -46,7 +51,7 @@ const indicators = computed(() => {
 const geometry = computed(() => {
   const end = indicators.value.length - endOffset.value
   const bars = indicators.value.slice(Math.max(0, end - visibleCount.value), end)
-  const bounds = bars.flatMap(bar => [bar.low, bar.high, ...bar.ma.filter(value => value !== null)])
+  const bounds = bars.flatMap(bar => [bar.low, bar.high, ...bar.lines.filter(value => value !== null)])
   const min = Math.min(...bounds)
   const max = Math.max(...bounds)
   const pad = Math.max((max - min) * .10, max * .005)
@@ -72,7 +77,7 @@ const geometry = computed(() => {
     bars, x, y, step, maxVol, macdY,
     priceTicks: Array.from({ length: 6 }, (_, i) => top - i * (top - bottom) / 5),
     dateTicks: [...new Set(Array.from({ length: 6 }, (_, i) => Math.round(i * (bars.length - 1) / 5)))],
-    averages: periods.map((_, i) => path(bar => bar.ma[i], y)),
+    overlays: overlayLabels.value.map((_, i) => path(bar => bar.lines[i], y)),
     dif: path(bar => bar.dif, macdY), signal: path(bar => bar.signal, macdY),
   }
 })
@@ -164,6 +169,10 @@ function pan(direction) {
   <section class="chart-card" aria-label="日 K 线与技术指标">
     <div class="chart-header">
       <div><span class="chart-label">日线行情</span><span class="chart-tag" title="按住鼠标左键拖动，Ctrl＋滚轮缩放">日 K</span></div>
+      <div class="chart-tools" role="group" aria-label="主图指标">
+        <button :aria-pressed="overlay === 'ma'" :class="{selected: overlay === 'ma'}" @click="overlay = 'ma'">均线</button>
+        <button :aria-pressed="overlay === 'boll'" :class="{selected: overlay === 'boll'}" @click="overlay = 'boll'">布林带</button>
+      </div>
       <div class="chart-tools" aria-label="图表窗口">
         <button v-for="count in [40, 80, 300, Infinity]" :key="count" :class="{selected: visibleCount === count}"
                 :aria-pressed="visibleCount === count" @click="changeRange(count)">{{ count === Infinity ? '全部' : count + ' 根' }}</button>
@@ -180,7 +189,8 @@ function pan(direction) {
       <span>量 <b>{{ compact.format(active.volume) }}</b></span>
     </div>
     <div v-if="active" class="averages">
-      <span v-for="(period, index) in periods" :key="period" :style="{color: colors[index]}">MA{{ period }} {{ price(active.ma[index]) }}</span>
+      <span v-if="overlay === 'boll'">BOLL(20, 2)</span>
+      <span v-for="(label, index) in overlayLabels" :key="label" :style="{color: colors[index]}">{{ label }} {{ price(active.lines[index]) }}</span>
     </div>
     <div v-if="active" class="averages" aria-label="当前 K 线的 MACD 指标">
       <span :style="{color: active.hist < 0 ? down : active.hist > 0 ? up : undefined}">
@@ -219,7 +229,7 @@ function pan(direction) {
               :width="geometry.step * .62" :height="Math.abs(405 - geometry.macdY(bar.hist))"
               :fill="bar.hist >= 0 ? up : down" opacity=".55" />
       </g>
-      <path v-for="(path, index) in geometry.averages" :key="index" :d="path" :stroke="colors[index]" fill="none" stroke-width="1.4" />
+      <path v-for="(path, index) in geometry.overlays" :key="index" :d="path" :stroke="colors[index]" fill="none" stroke-width="1.4" />
       <path :d="geometry.dif" :stroke="colors[0]" fill="none" stroke-width="1.3" />
       <path :d="geometry.signal" :stroke="colors[1]" fill="none" stroke-width="1.3" />
       <g v-for="m in markers" :key="m.key" :class="['trade-marker', m.buy ? 'marker-buy' : 'marker-sell']"

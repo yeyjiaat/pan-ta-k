@@ -15,7 +15,7 @@ final class TailFeed {
     @FunctionalInterface
     interface Get { byte[] read(URI uri) throws IOException; }
 
-    private static final Pattern ROW = Pattern.compile("var hq_str_((?:sh|sz)\\d{6})=\"([^\"]*)\";");
+    private static final Pattern ROW = Pattern.compile("var hq_str_((?:sh|sz|bj)\\d{6})=\"([^\"]*)\";");
     private final ObjectMapper json;
     private final Get get;
 
@@ -55,7 +55,7 @@ final class TailFeed {
     }
 
     static String symbol(String code) {
-        return (code.startsWith("6") ? "sh" : "sz") + code;
+        return (code.startsWith("6") ? "sh" : code.startsWith("92") ? "bj" : "sz") + code;
     }
 
     Map<String,String[]> snapshots(Set<String> codes) throws IOException {

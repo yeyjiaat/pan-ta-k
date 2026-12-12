@@ -158,7 +158,7 @@ class TailScanner {
             }
         }
         matches.sort(Comparator.comparing(Candidate::averageReturn).reversed().thenComparing(Candidate::code));
-        return new Result(key, status, quotes.size(), 50, skipped, gaps, available,
+        return new Result(key, status, quotes.size(), key == null ? market.poolSize() : quotes.size() + skipped.size(), skipped, gaps, available,
             groups.values().stream().mapToLong(Stats::count).sum(),
             groups.values().stream().filter(s -> s.count() >= 10).count(),
             groups.values().stream().filter(Stats::qualified).count(), matches);

@@ -39,7 +39,7 @@ h1 { font-size: clamp(29px, 4vw, 44px); line-height: 1.18; margin: 7px 0; letter
 .primary:hover:not(:disabled) { background: #0e5544; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 16px; align-items: start; }
 .chart-card { min-width: 0; background: #11231f; color: #e5f5ee; border-radius: 14px; padding: 16px 14px 10px; }
-.chart-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 0 5px 12px; }
+.chart-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 0 5px 12px; }
 .chart-label { font-size: 18px; font-weight: 750; }
 .chart-tag { margin-left: 9px; color: #acd2c3; font-size: 13px; }
 .chart-tools { display: flex; gap: 3px; }
