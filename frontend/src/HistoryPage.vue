@@ -6,7 +6,6 @@ import StrategyHistory from './StrategyHistory.vue'
 import { signedPercent } from './personal.js'
 
 const props = defineProps({ api: { type: Object, required: true } })
-const emit = defineEmits(['open'])
 const rounds = ref(null)
 const loading = ref(false)
 const opening = ref('')
@@ -26,19 +25,15 @@ async function load() {
   finally { loading.value = false }
 }
 
-async function openRound(id, mode, event) {
+async function openReview(id, event) {
   if (opening.value) return
   opener = event.currentTarget
-  opening.value = mode + id
+  opening.value = id
   error.value = ''
   detailRequest = new AbortController()
   try {
     const data = await props.api.request('/sessions/' + encodeURIComponent(id), { signal: detailRequest.signal })
     if (detailRequest.signal.aborted) return
-    if (mode === 'train') {
-      emit('open', data)
-      return
-    }
     // 复盘直接使用服务端已揭示的行情切片，不切换当前训练局。
     review.value = data
     selectedIndex.value = data.trades.length ? data.trades.length - 1 : null
@@ -71,14 +66,14 @@ onUnmounted(() => detailRequest?.abort())
 
 <template>
   <div class="page-heading">
-    <div><h1>训练历史</h1><p class="subtitle">继续未完成的盲盘，或回看已结算的成交与收益。</p></div>
+    <div><h1>训练历史</h1><p class="subtitle">回看每局训练的买卖点和逐笔盈亏。</p></div>
     <button v-if="!review" class="outline" :disabled="loading || !!opening" @click="load">刷新记录</button>
   </div>
   <div v-if="error" class="error" role="alert">{{ error }}</div>
   <section v-show="!review" class="panel review" aria-label="训练记录" :aria-busy="loading">
     <div class="panel-title"><h2>我的训练</h2><span v-if="rounds">{{ rounds.length }} 局</span></div>
     <p v-if="loading && !rounds" class="empty" role="status">正在加载训练记录…</p>
-    <p v-else-if="rounds?.length === 0" class="empty">还没有训练记录。开始一局盲盘后，可在这里续练。</p>
+    <p v-else-if="rounds?.length === 0" class="empty">还没有训练记录。开始一局盲盘后，可在这里查看买卖点。</p>
     <div v-if="rounds?.length" class="table-wrap">
       <table>
         <thead><tr><th>训练局</th><th>状态</th><th>回放进度</th><th>收益率</th><th>成交</th><th>操作</th></tr></thead>
@@ -87,10 +82,9 @@ onUnmounted(() => detailRequest?.abort())
           <td>{{ item.done ? '已结算' : '进行中' }}</td><td>{{ item.shown }} / {{ item.total }}</td>
           <td :class="{ positive: item.returnPct > 0, negative: item.returnPct < 0 }">{{ signedPercent(item.returnPct) }}</td>
           <td>{{ item.trades }} 笔</td>
-          <td><div class="history-actions">
-            <button class="outline" :disabled="!!opening" @click="openRound(item.id, 'review', $event)">{{ opening === 'review' + item.id ? '打开中…' : '查看买卖点' }}</button>
-            <button class="outline" :disabled="!!opening" @click="openRound(item.id, 'train', $event)">{{ opening === 'train' + item.id ? '打开中…' : item.done ? '查看结算' : '继续训练' }}</button>
-          </div></td>
+          <td>
+            <button class="outline" :disabled="!!opening" @click="openReview(item.id, $event)">{{ opening === item.id ? '打开中…' : '查看买卖点' }}</button>
+          </td>
         </tr></tbody>
       </table>
     </div>

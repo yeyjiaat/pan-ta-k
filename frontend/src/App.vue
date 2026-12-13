@@ -47,19 +47,11 @@ const equityPath = computed(() => {
   }).join(' ')
 })
 
-function setRound(value, openResult = false) {
-  const reveal = value.done && (openResult || !round.value?.done || round.value.id !== value.id)
+function setRound(value) {
+  const reveal = value.done && (!round.value?.done || round.value.id !== value.id)
   round.value = value
   if (reveal) nextTick(() => settlement.value?.showModal())
   try { props.storage?.setItem(storageKey, value.id) } catch { /* 仍可在当前页面训练 */ }
-}
-
-function openFromHistory(value) {
-  operation++
-  busy.value = false
-  error.value = ''
-  visit('training')
-  setRound(value, true)
 }
 
 async function run(work) {
@@ -166,7 +158,7 @@ onUnmounted(() => {
 
     <main>
       <p v-if="!api.persistent" class="error" role="status">浏览器已禁用本地存储。刷新或关闭页面后，将失去本次训练的访问凭证。</p>
-      <HistoryPage v-if="page === 'history'" :api="api" @open="openFromHistory" />
+      <HistoryPage v-if="page === 'history'" :api="api" />
       <SignalsPage v-else-if="page === 'signals'" :api="api" />
       <template v-else>
       <form v-if="showImport" class="import-panel" @submit.prevent="upload">
