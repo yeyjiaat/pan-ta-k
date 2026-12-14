@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { chartPoint, dragOffset, zoomWindow } from './chart-window.js'
 
 import { visibleTradeMarkers } from './trade-markers.js'
+import { atrStop, chartIndicators, pricePeriods, volumePeriods } from './chart-indicators.js'
 import { bollingerBands } from './bollinger.js'
 import { calculateMacd, signedIndicator } from './macd.js'
 
@@ -11,11 +12,13 @@ const props = defineProps({
   trades: { type: Array, default: () => [] },
   focusedTrade: Object,
 })
-const periods = [5, 10, 20, 30]
-const colors = ['#58dcc8', '#f0b96d', '#a4aff6', '#e296c1']
+const atrMultiple = ref(2)
+const plotBottom = 612
+const rsiY = value => 537 - value * .7
+const colors = ['#58dcc8', '#f0b96d', '#a4aff6', '#e296c1', '#f3dc78']
 const overlay = ref('ma')
 const overlayLabels = computed(() => overlay.value === 'ma'
-  ? periods.map(period => 'MA' + period)
+  ? pricePeriods.map(period => 'MA' + period)
   : ['上轨', '中轨', '下轨'])
 const up = '#f27b71'
 const down = '#4ec1a2'
@@ -39,19 +42,15 @@ watch([() => props.candles.length, () => props.candles[0]?.date], ([length, date
 
 const indicators = computed(() => {
   const macd = calculateMacd(props.candles)
-  return props.candles.map((bar, index) => {
-    return {
-      ...bar, ...macd[index],
-      lines: overlay.value === 'boll' ? bollingerBands(props.candles, index) : periods.map(period => index + 1 < period ? null :
-        props.candles.slice(index + 1 - period, index + 1).reduce((sum, item) => sum + item.close, 0) / period),
-    }
-  })
+  return chartIndicators(props.candles).map((bar, index) => ({
+    ...bar, ...macd[index], boll: bollingerBands(props.candles, index),
+  }))
 })
 
 const geometry = computed(() => {
   const end = indicators.value.length - endOffset.value
   const bars = indicators.value.slice(Math.max(0, end - visibleCount.value), end)
-  const bounds = bars.flatMap(bar => [bar.low, bar.high, ...bar.lines.filter(value => value !== null)])
+  const bounds = bars.flatMap(bar => [bar.low, bar.high, ...bar[overlay.value].filter(value => value !== null)])
   const min = Math.min(...bounds)
   const max = Math.max(...bounds)
   const pad = Math.max((max - min) * .10, max * .005)
@@ -60,7 +59,13 @@ const geometry = computed(() => {
   const step = (right - left) / bars.length
   const x = index => left + (index + .5) * step
   const y = price => 24 + 260 * (top - price) / (top - bottom)
-  const maxVol = Math.max(1, ...bars.map(bar => bar.volume))
+  // 窗口外的大成交量也会影响均量线，纵轴须容纳当前可见的所有线值。
+  const maxVol = Math.max(1, ...bars.flatMap(bar => [bar.volume, ...bar.volumeMA]))
+  const volumeY = value => 357 - value / maxVol * 32
+  const maxAtr = Math.max(0, ...bars.map(bar => bar.atr))
+  const atrY = value => 610 - (maxAtr ? value / maxAtr * 41 : 0)
+  const divergences = bars.flatMap((bar, index) => bar.divergence
+    ? [{ ...bar.divergence, index, date: bar.date, rsi: bar.rsi }] : [])
   const maxMacd = Math.max(.000001, ...bars.flatMap(bar => [Math.abs(bar.hist), Math.abs(bar.dif), Math.abs(bar.signal)]))
   const macdY = value => 405 - value / maxMacd * 32
   const path = (read, scale) => {
@@ -74,10 +79,12 @@ const geometry = computed(() => {
     }).join(' ')
   }
   return {
-    bars, x, y, step, maxVol, macdY,
+    bars, x, y, step, volumeY, macdY, maxAtr, divergences,
     priceTicks: Array.from({ length: 6 }, (_, i) => top - i * (top - bottom) / 5),
     dateTicks: [...new Set(Array.from({ length: 6 }, (_, i) => Math.round(i * (bars.length - 1) / 5)))],
-    overlays: overlayLabels.value.map((_, i) => path(bar => bar.lines[i], y)),
+    overlays: overlayLabels.value.map((_, i) => path(bar => bar[overlay.value][i], y)),
+    volumes: volumePeriods.map((_, i) => path(bar => bar.volumeMA[i], volumeY)),
+    rsi: path(bar => bar.rsi, rsiY), atr: path(bar => bar.atr, atrY),
     dif: path(bar => bar.dif, macdY), signal: path(bar => bar.signal, macdY),
   }
 })
@@ -100,6 +107,7 @@ const active = computed(() => {
   const { bars, step } = geometry.value
   return hover.value ? bars[Math.floor((hover.value.x - left) / step)] ?? bars.at(-1) : bars.at(-1)
 })
+const stop = computed(() => atrStop(active.value?.close, active.value?.atr, atrMultiple.value))
 const price = value => value == null ? '—' : value.toFixed(4).replace(/(\.\d{2}\d*?)0+$/, '$1')
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 
@@ -109,7 +117,7 @@ function pointerPosition(event) {
 }
 
 function updateHover(point) {
-  hover.value = point.x >= left && point.x < right && point.y >= 24 && point.y <= 440 ? point : null
+  hover.value = point.x >= left && point.x < right && point.y >= 24 && point.y <= plotBottom ? point : null
 }
 
 function movePointer(event) {
@@ -187,20 +195,39 @@ function pan(direction) {
       <span>低 <b>{{ price(active.low) }}</b></span>
       <span>收 <b>{{ price(active.close) }}</b></span>
       <span>量 <b>{{ compact.format(active.volume) }}</b></span>
+      <span v-for="(period, i) in volumePeriods" :key="period" :style="{color: colors[i]}">
+        均量{{ period }} {{ active.volumeMA[i] == null ? '—' : compact.format(active.volumeMA[i]) }}
+      </span>
     </div>
     <div v-if="active" class="averages">
       <span v-if="overlay === 'boll'">BOLL(20, 2)</span>
-      <span v-for="(label, index) in overlayLabels" :key="label" :style="{color: colors[index]}">{{ label }} {{ price(active.lines[index]) }}</span>
+      <span v-for="(label, index) in overlayLabels" :key="label" :style="{color: colors[index]}">{{ label }} {{ price(active[overlay][index]) }}</span>
     </div>
-    <div v-if="active" class="averages" aria-label="当前 K 线的 MACD 指标">
+    <div v-if="active" class="averages" aria-label="当前 K 线的 MACD 和 RSI 指标">
       <span :style="{color: active.hist < 0 ? down : active.hist > 0 ? up : undefined}">
         MACD <b>{{ signedIndicator(active.hist) }}</b> {{ active.arrow }}
       </span>
       <span :style="{color: colors[0]}">DIF {{ signedIndicator(active.dif) }}</span>
       <span :style="{color: colors[1]}">DEA {{ signedIndicator(active.signal) }}</span>
+      <span class="rsi-value">RSI(14) {{ active.rsi?.toFixed(2) ?? '—' }}
+        <b v-if="active.zone" :style="{ color: active.zone === '超买' ? up : down }">{{ active.zone }}</b>
+      </span>
+      <span v-if="active.divergence" class="divergence-info">
+        {{ active.divergence.kind }}确认 · {{ active.divergence.from }} → {{ active.divergence.pivot }}
+      </span>
     </div>
-    <svg v-if="active" class="market-svg" :viewBox="'0 0 ' + width + ' 468'" preserveAspectRatio="none"
-         role="img" aria-label="蜡烛图、成交量与 MACD，左键拖动，Ctrl 加滚轮缩放"
+    <div v-if="active" class="averages atr-row">
+      <span>ATR(14) <b>{{ price(active.atr) }}</b></span>
+      <label>止损距离
+        <select v-model.number="atrMultiple" aria-label="ATR 止损倍数">
+          <option v-for="factor in [1, 1.5, 2, 3]" :key="factor" :value="factor">{{ factor }}×</option>
+        </select>
+        <b>{{ price(stop.distance) }}</b>
+      </label>
+      <span title="当前所指 K 线收盘价减去止损距离，仅供模拟参考">收盘价 − 距离 = 参考止损价 <b>{{ price(stop.price) }}</b></span>
+    </div>
+    <svg v-if="active" class="market-svg" :viewBox="'0 0 ' + width + ' 640'" preserveAspectRatio="none"
+         role="img" aria-label="蜡烛图、均量线、MACD、RSI 背离与 ATR，左键拖动，Ctrl 加滚轮缩放"
          :class="{ dragging: drag }" @pointerdown="startDrag" @pointermove="movePointer"
          @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag"
          @pointerleave="hover = null" @wheel="zoom">
@@ -209,13 +236,28 @@ function pan(direction) {
         <text :x="right + 10" :y="geometry.y(tick) + 4">{{ price(tick) }}</text>
       </g>
       <g v-for="index in geometry.dateTicks" :key="index">
-        <line :x1="geometry.x(index)" :x2="geometry.x(index)" y1="24" y2="440" class="grid" />
-        <text :x="Math.max(24, geometry.x(index))" y="459" text-anchor="middle">{{ geometry.bars[index].date.slice(5) }}</text>
+        <line :x1="geometry.x(index)" :x2="geometry.x(index)" y1="24" :y2="plotBottom" class="grid" />
+        <text :x="Math.max(24, geometry.x(index))" y="633" text-anchor="middle">{{ geometry.bars[index].date.slice(5) }}</text>
       </g>
       <line :x1="left" :x2="right" y1="302" y2="302" class="grid" />
       <line :x1="left" :x2="right" y1="365" y2="365" class="grid" />
       <line :x1="left" :x2="right" y1="405" y2="405" class="grid" />
       <text x="20" y="319">成交量</text>
+      <line :x1="left" :x2="right" y1="445" y2="445" class="grid" />
+      <text x="20" y="461">RSI 14</text>
+      <text x="121" y="461" class="peak-label">▼ 顶背离</text>
+      <text x="248" y="461" class="trough-label">▲ 底背离</text>
+      <g v-for="level in [70, 30]" :key="level">
+        <rect :x="left" :width="right - left" :y="level === 70 ? rsiY(100) : rsiY(30)"
+              height="21" :fill="level === 70 ? up : down" opacity=".075" />
+        <line :x1="left" :x2="right" :y1="rsiY(level)" :y2="rsiY(level)"
+              :stroke="level === 70 ? up : down" stroke-dasharray="4 4" opacity=".72" />
+        <text :x="right + 10" :y="rsiY(level) + 4">{{ level }}</text>
+      </g>
+      <line :x1="left" :x2="right" y1="545" y2="545" class="grid" />
+      <text x="20" y="562">ATR 14</text>
+      <text v-if="geometry.maxAtr" :x="right + 10" y="573">{{ price(geometry.maxAtr) }}</text>
+      <text :x="right + 10" y="611">0</text>
       <text :x="right + 10" y="409">0</text>
       <text x="20" y="382">MACD 12 · 26 · 9</text>
       <g v-for="(bar, index) in geometry.bars" :key="bar.date" :fill="bar.close >= bar.open ? up : down">
@@ -223,13 +265,22 @@ function pan(direction) {
               :stroke="bar.close >= bar.open ? up : down" />
         <rect :x="geometry.x(index) - geometry.step * .31" :y="geometry.y(Math.max(bar.open, bar.close))"
               :width="geometry.step * .62" :height="Math.max(1, Math.abs(geometry.y(bar.close) - geometry.y(bar.open)))" />
-        <rect :x="geometry.x(index) - geometry.step * .31" :y="357 - bar.volume / geometry.maxVol * 32"
-              :width="geometry.step * .62" :height="bar.volume / geometry.maxVol * 32" opacity=".64" />
+        <rect :x="geometry.x(index) - geometry.step * .31" :y="geometry.volumeY(bar.volume)"
+              :width="geometry.step * .62" :height="357 - geometry.volumeY(bar.volume)" opacity=".64" />
         <rect :x="geometry.x(index) - geometry.step * .31" :y="Math.min(405, geometry.macdY(bar.hist))"
               :width="geometry.step * .62" :height="Math.abs(405 - geometry.macdY(bar.hist))"
               :fill="bar.hist >= 0 ? up : down" opacity=".55" />
       </g>
       <path v-for="(path, index) in geometry.overlays" :key="index" :d="path" :stroke="colors[index]" fill="none" stroke-width="1.4" />
+      <path v-for="(path, index) in geometry.volumes" :key="'vol' + index" :d="path" :stroke="colors[index]" fill="none" stroke-width="1.4" />
+      <path :d="geometry.rsi" stroke="#c4b5fd" fill="none" stroke-width="1.6" />
+      <path :d="geometry.atr" stroke="#f0b96d" fill="none" stroke-width="1.6" />
+      <g v-for="signal in geometry.divergences" :key="signal.date"
+         :transform="`translate(${geometry.x(signal.index)},${rsiY(signal.rsi)})`">
+        <title>{{ signal.date }} 确认{{ signal.kind }} · 拐点 {{ signal.from }} → {{ signal.pivot }}</title>
+        <path :d="signal.kind === '顶背离' ? 'M-5,-10 H5 L0,-1 Z' : 'M-5,10 H5 L0,1 Z'"
+              :fill="signal.kind === '顶背离' ? up : down" stroke="#11231f" />
+      </g>
       <path :d="geometry.dif" :stroke="colors[0]" fill="none" stroke-width="1.3" />
       <path :d="geometry.signal" :stroke="colors[1]" fill="none" stroke-width="1.3" />
       <g v-for="m in markers" :key="m.key" :class="['trade-marker', m.buy ? 'marker-buy' : 'marker-sell']"
@@ -243,7 +294,7 @@ function pan(direction) {
         </text>
       </g>
       <g v-if="hover" stroke="#97a9a2" stroke-dasharray="4 4" pointer-events="none" aria-hidden="true">
-        <line :x1="hover.x" :x2="hover.x" y1="24" y2="440" />
+        <line :x1="hover.x" :x2="hover.x" y1="24" :y2="plotBottom" />
         <line :x1="left" :x2="right" :y1="hover.y" :y2="hover.y" />
       </g>
     </svg>

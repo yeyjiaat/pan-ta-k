@@ -48,7 +48,14 @@ h1 { font-size: clamp(29px, 4vw, 44px); line-height: 1.18; margin: 7px 0; letter
 .quote-row, .averages { display: flex; gap: 12px; flex-wrap: wrap; padding: 4px 5px; font-size: 13px; color: #aac8bc; }
 .quote-row b { color: #e5f5ee; }
 .averages { font-family: ui-monospace, monospace; }
-.market-svg { display: block; width: 100%; height: clamp(395px, 42vw, 640px); touch-action: pan-y; cursor: grab; user-select: none; }
+.market-svg { display: block; width: 100%; height: clamp(490px, 51vw, 780px); touch-action: pan-y; cursor: grab; user-select: none; }
+.rsi-value { color: #c4b5fd; }
+.divergence-info { color: #e5f5ee; }
+.atr-row { align-items: center; row-gap: 5px; }
+.atr-row b { color: #f0b96d; }
+.atr-row select { font: inherit; border: 1px solid #476658; border-radius: 5px; padding: 3px; color: #e5f5ee; background: #1b382f; }
+.market-svg .peak-label { fill: #f27b71; }
+.market-svg .trough-label { fill: #4ec1a2; }
 .market-svg.dragging { cursor: grabbing; }
 .market-svg text { fill: #a7c4b8; font-family: ui-monospace, monospace; font-size: 13px; }
 .market-svg .grid { stroke: #2b423a; stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -97,7 +104,7 @@ th { color: var(--muted); font-weight: 600; }
   .controls { grid-template-columns: 1fr; }
   .site-section { display: none; }
   .page-heading { flex-wrap: wrap; align-items: start; }
-  .market-svg { height: 310px; }
+  .market-svg { height: 414px; }
   .market-svg text { font-size: 22px; }
   .quote-row, .averages { column-gap: 8px; }
   .round-actions { width: 100%; }
