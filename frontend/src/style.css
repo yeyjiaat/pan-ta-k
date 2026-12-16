@@ -58,7 +58,7 @@ h1 { font-size: clamp(29px, 4vw, 44px); line-height: 1.18; margin: 7px 0; letter
 .market-svg .peak-label { fill: #f27b71; }
 .market-svg .trough-label { fill: #4ec1a2; }
 .market-svg.dragging { cursor: grabbing; }
-.market-svg text { fill: #a7c4b8; font-family: ui-monospace, monospace; font-size: 13px; }
+.market-svg text { fill: #a7c4b8; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; font-size: inherit; font-weight: 500; }
 .market-svg .grid { stroke: #2b423a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .controls { display: grid; gap: 12px; }
 .panel { background: #fbfdfc; border: 1px solid var(--line); border-radius: 13px; padding: 16px; }
@@ -106,7 +106,6 @@ th { color: var(--muted); font-weight: 600; }
   .site-section { display: none; }
   .page-heading { flex-wrap: wrap; align-items: start; }
   .market-svg { height: 414px; }
-  .market-svg text { font-size: 22px; }
   .quote-row, .averages { column-gap: 8px; }
   .round-actions { width: 100%; }
 }
@@ -154,14 +153,11 @@ dialog.settlement::backdrop { background: rgb(12 32 26 / 55%); }
 .stock-picker select { padding: 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 .market-svg .marker-buy { color: #ff827e; }
 .market-svg .marker-sell { color: #4ce39c; }
-.market-svg .trade-marker text { fill: currentColor; font-weight: 800; font-size: 14px; stroke: #11231f; stroke-width: 3px; paint-order: stroke; }
+.market-svg .trade-marker text { fill: currentColor; font-weight: 800; font-size: 1.08em; stroke: #11231f; stroke-width: 3px; paint-order: stroke; }
 .market-svg .trade-marker circle { fill: currentColor; stroke: #11231f; stroke-width: 1px; }
 .selected-fill { background: #edf5f1; }
 
 .market-svg .trade-marker .marker-focus { fill: none; stroke: #fff; stroke-width: 1.5px; }
-@media (max-width: 700px) {
-  .market-svg .trade-marker text { font-size: 23px; }
-}
 .strategy-sort-label { display: inline-flex; align-items: center; gap: 4px; }
 .strategy-sort-buttons { display: inline-flex; gap: 1px; }
 .strategy-sort-buttons button {
