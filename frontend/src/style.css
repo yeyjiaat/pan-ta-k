@@ -4,6 +4,7 @@
   background: #eef3f0;
   font-synthesis: none;
   font-variant-numeric: tabular-nums;
+  --page-gutter: clamp(12px, 1.25vw, 24px);
   --ink: #172724;
   --muted: #51675f;
   --line: #d9e4de;
@@ -17,7 +18,7 @@ button:disabled { cursor: default; opacity: .48; }
 button:focus-visible, input:focus-visible { outline: 2px solid #259a80; outline-offset: 3px; }
 h1, h2, p { margin: 0; }
 .site-header {
-  display: flex; align-items: center; gap: 20px; padding: 0 clamp(16px, 4vw, 60px);
+  display: flex; align-items: center; gap: 20px; padding: 0 var(--page-gutter);
   height: 68px; background: #fbfdfc; border-bottom: 1px solid var(--line);
 }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 800; }
@@ -27,7 +28,7 @@ h1, h2, p { margin: 0; }
 .brand-mark i:nth-child(3) { height: 13px; transform: translateY(-4px); }
 .site-section { color: var(--muted); border-left: 1px solid var(--line); padding-left: 20px; font-size: 14px; }
 .import-trigger { margin-left: auto; }
-main { max-width: 1660px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 60px) 44px; }
+main { padding: 20px var(--page-gutter) 44px; }
 .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 14px; margin-bottom: 22px; }
 .eyebrow { color: var(--accent); font-size: 13px; font-weight: 750; letter-spacing: .12em; }
 h1 { font-size: clamp(29px, 4vw, 44px); line-height: 1.18; margin: 7px 0; letter-spacing: -.04em; }
@@ -37,8 +38,8 @@ h1 { font-size: clamp(29px, 4vw, 44px); line-height: 1.18; margin: 7px 0; letter
 .outline:hover:not(:disabled) { background: #e1eee7; }
 .primary { background: #136b55; border: 1px solid #136b55; color: #fff; }
 .primary:hover:not(:disabled) { background: #0e5544; }
-.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 16px; align-items: start; }
-.chart-card { min-width: 0; background: #11231f; color: #e5f5ee; border-radius: 14px; padding: 16px 14px 10px; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 12px; align-items: start; }
+.chart-card { min-width: 0; background: #11231f; color: #e5f5ee; border-radius: 14px; padding: 16px 8px 10px; }
 .chart-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 0 5px 12px; }
 .chart-label { font-size: 18px; font-weight: 750; }
 .chart-tag { margin-left: 9px; color: #acd2c3; font-size: 13px; }
