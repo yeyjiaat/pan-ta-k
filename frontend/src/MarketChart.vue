@@ -27,8 +27,25 @@ const endOffset = ref(0)
 const hover = ref(null)
 const drag = ref(null)
 const left = 16
-const right = 862
-const width = 930
+const chartSvg = ref(null)
+const width = ref(930)
+const scale = ref(1)
+const right = computed(() => width.value - 76 / scale.value)
+const fontSize = computed(() => Math.min(17, 13 / scale.value))
+
+// 画布高度固定为 640 个坐标单位，宽度按容器比例换算，文字和标记等比绘制。
+watch(chartSvg, (element, _, onCleanup) => {
+  if (!element) return
+  const observer = new ResizeObserver(([entry]) => {
+    const box = entry.contentRect
+    if (!box.width || !box.height) return
+    scale.value = box.height / 640
+    width.value = box.width / scale.value
+    hover.value = null
+  })
+  observer.observe(element)
+  onCleanup(() => observer.disconnect())
+})
 
 watch([() => props.candles.length, () => props.candles[0]?.date], ([length, date], [previousLength, previousDate]) => {
   hover.value = null
@@ -56,7 +73,8 @@ const geometry = computed(() => {
   const pad = Math.max((max - min) * .10, max * .005)
   const top = max + pad
   const bottom = min - pad
-  const step = (right - left) / bars.length
+  const intervals = Math.max(1, Math.min(5, Math.floor((right.value - left) * scale.value / 55)))
+  const step = (right.value - left) / bars.length
   const x = index => left + (index + .5) * step
   const y = price => 24 + 260 * (top - price) / (top - bottom)
   // 窗口外的大成交量也会影响均量线，纵轴须容纳当前可见的所有线值。
@@ -81,7 +99,7 @@ const geometry = computed(() => {
   return {
     bars, x, y, step, volumeY, macdY, maxAtr, divergences,
     priceTicks: Array.from({ length: 6 }, (_, i) => top - i * (top - bottom) / 5),
-    dateTicks: [...new Set(Array.from({ length: 6 }, (_, i) => Math.round(i * (bars.length - 1) / 5)))],
+    dateTicks: [...new Set(Array.from({ length: intervals + 1 }, (_, i) => Math.round(i * (bars.length - 1) / intervals)))],
     overlays: overlayLabels.value.map((_, i) => path(bar => bar[overlay.value][i], y)),
     volumes: volumePeriods.map((_, i) => path(bar => bar.volumeMA[i], volumeY)),
     rsi: path(bar => bar.rsi, rsiY), atr: path(bar => bar.atr, atrY),
@@ -117,7 +135,7 @@ function pointerPosition(event) {
 }
 
 function updateHover(point) {
-  hover.value = point.x >= left && point.x < right && point.y >= 24 && point.y <= plotBottom ? point : null
+  hover.value = point.x >= left && point.x < right.value && point.y >= 24 && point.y <= plotBottom ? point : null
 }
 
 function movePointer(event) {
@@ -134,7 +152,7 @@ function movePointer(event) {
 function startDrag(event) {
   if (event.pointerType !== 'mouse' || event.button !== 0 || drag.value) return
   const { x } = pointerPosition(event)
-  if (x < left || x > right) return
+  if (x < left || x > right.value) return
   event.currentTarget.setPointerCapture(event.pointerId)
   drag.value = { id: event.pointerId, startX: x, offset: endOffset.value, step: geometry.value.step }
   hover.value = null
@@ -151,7 +169,7 @@ function zoom(event) {
   event.preventDefault()
   if (drag.value || event.deltaY === 0) return
   const point = pointerPosition(event)
-  const anchor = Math.min(1, Math.max(0, (point.x - left) / (right - left)))
+  const anchor = Math.min(1, Math.max(0, (point.x - left) / (right.value - left)))
   const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1)
   const { count, offset } = zoomWindow(props.candles.length, geometry.value.bars.length,
     endOffset.value, anchor, delta)
@@ -226,7 +244,7 @@ function pan(direction) {
       </label>
       <span title="当前所指 K 线收盘价减去止损距离，仅供模拟参考">收盘价 − 距离 = 参考止损价 <b>{{ price(stop.price) }}</b></span>
     </div>
-    <svg v-if="active" class="market-svg" :viewBox="'0 0 ' + width + ' 640'" preserveAspectRatio="none"
+    <svg v-if="active" ref="chartSvg" class="market-svg" :style="{ fontSize: fontSize + 'px' }" :viewBox="'0 0 ' + width + ' 640'" preserveAspectRatio="xMinYMin meet"
          role="img" aria-label="蜡烛图、均量线、MACD、RSI 背离与 ATR，左键拖动，Ctrl 加滚轮缩放"
          :class="{ dragging: drag }" @pointerdown="startDrag" @pointermove="movePointer"
          @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag"
@@ -237,7 +255,7 @@ function pan(direction) {
       </g>
       <g v-for="index in geometry.dateTicks" :key="index">
         <line :x1="geometry.x(index)" :x2="geometry.x(index)" y1="24" :y2="plotBottom" class="grid" />
-        <text :x="Math.max(24, geometry.x(index))" y="633" text-anchor="middle">{{ geometry.bars[index].date.slice(5) }}</text>
+        <text :x="Math.max(fontSize * 1.7, geometry.x(index))" y="633" text-anchor="middle">{{ geometry.bars[index].date.slice(5) }}</text>
       </g>
       <line :x1="left" :x2="right" y1="302" y2="302" class="grid" />
       <line :x1="left" :x2="right" y1="365" y2="365" class="grid" />
@@ -245,8 +263,8 @@ function pan(direction) {
       <text x="20" y="319">成交量</text>
       <line :x1="left" :x2="right" y1="445" y2="445" class="grid" />
       <text x="20" y="461">RSI 14</text>
-      <text x="121" y="461" class="peak-label">▼ 顶背离</text>
-      <text x="248" y="461" class="trough-label">▲ 底背离</text>
+      <text :x="20 + fontSize * 5" y="461" class="peak-label">▼ 顶背离</text>
+      <text :x="20 + fontSize * 10.5" y="461" class="trough-label">▲ 底背离</text>
       <g v-for="level in [70, 30]" :key="level">
         <rect :x="left" :width="right - left" :y="level === 70 ? rsiY(100) : rsiY(30)"
               height="21" :fill="level === 70 ? up : down" opacity=".075" />
