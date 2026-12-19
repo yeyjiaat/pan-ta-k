@@ -33,15 +33,17 @@ class TrainingJournal {
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少有效的训练档案凭证");
     }
 
-    record Summary(String id, int shown, int total, boolean done, String symbol, BigDecimal returnPct, int trades) {}
+    record Summary(String id, int shown, int total, boolean done, String symbol, BigDecimal returnPct, int trades, boolean futures) {}
     private record Stored(TrainingRound round, long version) {}
 
     List<Summary> history(String profile) {
         return db.query("""
-            SELECT round_id, shown, total, done, symbol, return_pct, trade_count FROM training_archive
+            SELECT round_id, shown, total, done, symbol, return_pct, trade_count,
+                EXISTS (SELECT 1 FROM futures_round f WHERE f.round_id = training_archive.round_id)
+            FROM training_archive
             WHERE profile_id = ? ORDER BY sequence_id DESC
             """, (rs, i) -> new Summary(rs.getString(1), rs.getInt(2), rs.getInt(3), rs.getBoolean(4),
-                rs.getString(5), rs.getBigDecimal(6), rs.getInt(7)), profile);
+                rs.getString(5), rs.getBigDecimal(6), rs.getInt(7), rs.getBoolean(8)), profile);
     }
 
     @Transactional
@@ -66,7 +68,8 @@ class TrainingJournal {
         if (action.equals("reset") || action.equals("switch")) {
             // 原局仍可继续；消耗版本号，使重试同一次换局请求不会多建一局。
             save(id, round, version);
-            MarketData next = action.equals("switch") ? market.sample() : round.market();
+            MarketData next = round.market();
+            if (action.equals("switch")) next = next.futures() ? market.sampleFutures() : market.sample();
             if (action.equals("reset") && next.demoIndex() >= 0) next = MarketData.demo(next.demoIndex());
             return create(profile, next);
         }
@@ -74,8 +77,10 @@ class TrainingJournal {
             case "next" -> round.advance();
             case "buy" -> round.trade(true);
             case "sell" -> round.trade(false);
+            case "long", "short", "close" -> round.futuresTrade(action);
             default -> throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         };
+        if (next.market().futures()) return save(id, next, version);
         if (action.equals("next")) samples.reveal(profile, next);
         else samples.record(profile, id, next, next.trades().size() - 1, System.currentTimeMillis());
         return save(id, next, version);
@@ -112,11 +117,12 @@ class TrainingJournal {
         db.update("INSERT INTO training_round (id, version, state) VALUES (?, 0, ?)", id, encode(round));
         var view = round.view(id, 0);
         archive(profile, view);
-        samples.reveal(profile, round);
+        if (!data.futures()) samples.reveal(profile, round);
         return view;
     }
 
     private void archive(String profile, TrainingRound.View view) {
+        if (view.futures()) db.update("INSERT INTO futures_round (round_id) VALUES (?)", view.id());
         db.update("""
             INSERT INTO training_archive (round_id, profile_id, shown, total, done, symbol, return_pct, trade_count)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)

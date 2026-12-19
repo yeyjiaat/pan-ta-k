@@ -1,4 +1,5 @@
 <script setup>
+import { isBuy, tradeLabel } from './trade-markers.js'
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import TradeReturnCell from './TradeReturnCell.vue'
 import MarketChart from './MarketChart.vue'
@@ -78,7 +79,7 @@ onUnmounted(() => detailRequest?.abort())
       <table>
         <thead><tr><th>训练局</th><th>状态</th><th>回放进度</th><th>收益率</th><th>成交</th><th>操作</th></tr></thead>
         <tbody><tr v-for="item in rounds" :key="item.id">
-          <td><strong>{{ item.done ? item.symbol : '未揭晓标的' }}</strong><small class="cell-detail">局号 {{ item.id.slice(0, 8) }}</small></td>
+          <td><strong>{{ item.done ? item.symbol : '未揭晓标的' }}</strong><small class="cell-detail">{{ item.futures ? '期货 · ' : '' }}局号 {{ item.id.slice(0, 8) }}</small></td>
           <td>{{ item.done ? '已结算' : '进行中' }}</td><td>{{ item.shown }} / {{ item.total }}</td>
           <td :class="{ positive: item.returnPct > 0, negative: item.returnPct < 0 }">{{ signedPercent(item.returnPct) }}</td>
           <td>{{ item.trades }} 笔</td>
@@ -94,14 +95,14 @@ onUnmounted(() => detailRequest?.abort())
       <h2 ref="reviewHeading" tabindex="-1">我的买卖点 · {{ review.symbol || '未揭晓标的' }}</h2>
       <button class="outline" @click="backToList">返回我的训练</button>
     </div>
-    <p class="note">局号 {{ review.id.slice(0, 8) }} · {{ review.done ? '已结算' : '进行中' }} · 回放 {{ review.shown }} / {{ review.total }}</p>
-    <MarketChart ref="chart" :candles="review.candles" :trades="review.trades" :focused-trade="review.trades[selectedIndex]" />
+    <p class="note">{{ review.futures ? '期货 · ' : '' }}局号 {{ review.id.slice(0, 8) }} · {{ review.done ? '已结算' : '进行中' }} · 回放 {{ review.shown }} / {{ review.total }}</p>
+    <MarketChart ref="chart" :futures="review.futures" :candles="review.candles" :trades="review.trades" :focused-trade="review.trades[selectedIndex]" />
     <h3>本局成交 · {{ review.trades.length }} 笔</h3>
     <p v-if="!review.trades.length" class="empty">本局还没有买卖记录。</p>
     <div v-else class="table-wrap"><table>
-      <thead><tr><th>成交日期</th><th>方向</th><th>成交价</th><th>本笔盈亏</th><th>股数</th><th>图上定位</th></tr></thead>
+      <thead><tr><th>成交日期</th><th>方向</th><th>成交价</th><th>本笔盈亏</th><th>{{ review.futures ? '手数' : '股数' }}</th><th>图上定位</th></tr></thead>
       <tbody><tr v-for="(trade, i) in review.trades" :key="i" :class="{ 'selected-fill': selectedIndex === i }">
-        <td>{{ trade.date }}</td><td><b :class="trade.side === 'BUY' ? 'positive' : 'negative'">{{ trade.side === 'BUY' ? 'B 买入' : 'S 卖出' }}</b></td>
+        <td>{{ trade.date }}</td><td><b :class="isBuy(trade.side) ? 'positive' : 'negative'">{{ (isBuy(trade.side) ? 'B ' : 'S ') + tradeLabel(trade.side) }}</b></td>
         <td>¥{{ trade.price }}</td><TradeReturnCell :trade="trade" :previous="review.trades[i - 1]" /><td>{{ trade.shares }}</td>
         <td><button class="outline" :aria-pressed="selectedIndex === i" @click="locate(i)">定位</button></td>
       </tr></tbody>

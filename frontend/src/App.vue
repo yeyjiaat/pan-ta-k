@@ -1,5 +1,6 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { isBuy, tradeLabel } from './trade-markers.js'
 import TradeReturnCell from './TradeReturnCell.vue'
 import MarketChart from './MarketChart.vue'
 import HistoryPage from './HistoryPage.vue'
@@ -9,24 +10,28 @@ const props = defineProps({
   storage: Object,
 })
 const { request } = props.api
-const pages = { training: '盘感训练', history: '训练历史', signals: '尾盘提示' }
+const pages = { training: '盘感训练', futures: '期货模拟', history: '训练历史', signals: '尾盘提示' }
 function currentPage() {
   const name = window.location.hash.slice(1)
   return Object.hasOwn(pages, name) ? name : 'training'
 }
 const page = ref(currentPage())
-let operation = 0
-
-const round = ref(null)
-const busy = ref(false)
-const error = ref('')
+// 请求与存储都归属发起它的页面。切换页面时，迟到的响应不会覆盖另一种训练。
+const sessions = reactive({
+  training: { key: 'pantak-round', endpoint: '/sessions', round: null, busy: false, error: '' },
+  futures: { key: 'pantak-futures-round', endpoint: '/futures', round: null, busy: false, error: '' },
+})
+const session = computed(() => sessions[page.value])
+const futures = computed(() => page.value === 'futures')
+const round = computed(() => session.value?.round)
+const busy = computed(() => session.value?.busy)
+const error = computed(() => session.value?.error)
 const showImport = ref(false)
 const review = ref(null)
 const settlement = ref(null)
 const currentCandle = computed(() => round.value?.candles.at(-1))
 const symbol = ref('')
 const file = ref(null)
-const storageKey = 'pantak-round'
 const currency = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })
 const money = value => currency.format(value)
 const price = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
@@ -47,43 +52,41 @@ const equityPath = computed(() => {
   }).join(' ')
 })
 
-function setRound(value) {
-  const reveal = value.done && (!round.value?.done || round.value.id !== value.id)
-  round.value = value
-  if (reveal) nextTick(() => settlement.value?.showModal())
-  try { props.storage?.setItem(storageKey, value.id) } catch { /* 仍可在当前页面训练 */ }
-}
-
 async function run(work) {
-  if (busy.value) return
-  const sequence = ++operation
-  busy.value = true
-  error.value = ''
+  const owner = session.value
+  if (!owner || owner.busy) return
+  owner.busy = true
+  owner.error = ''
   const apply = value => {
-    if (sequence === operation) setRound(value)
+    const reveal = value.done && (!owner.round?.done || owner.round.id !== value.id)
+    owner.round = value
+    if (reveal) nextTick(() => {
+      if (session.value === owner) settlement.value?.showModal()
+    })
+    try { props.storage?.setItem(owner.key, value.id) } catch { /* 仍可在当前页面训练 */ }
   }
   try {
-    await work(apply)
+    await work(apply, owner)
   } catch (failure) {
-    if (sequence === operation) error.value = failure.message
+    owner.error = failure.message
   } finally {
-    if (sequence === operation) busy.value = false
+    owner.busy = false
   }
 }
 
 function start() {
-  return run(async apply => {
+  return run(async (apply, owner) => {
     let saved
-    try { saved = props.storage?.getItem(storageKey) } catch { /* 浏览器禁用存储 */ }
+    try { saved = props.storage?.getItem(owner.key) } catch { /* 浏览器禁用存储 */ }
     if (saved) {
       try {
-        apply(await request('/sessions/' + saved))
-        return
+        const data = await request('/sessions/' + saved)
+        if (Boolean(data.futures) === (owner === sessions.futures)) return apply(data)
       } catch (failure) {
         if (failure.status !== 404 && failure.status !== 400) throw failure
       }
     }
-    apply(await request('/sessions', { method: 'POST' }))
+    apply(await request(owner.endpoint, { method: 'POST' }))
   })
 }
 
@@ -113,25 +116,31 @@ function upload() {
 }
 
 function shortcut(event) {
-  if (page.value !== 'training' || !round.value || round.value.done || busy.value || showImport.value || event.repeat
+  if (!round.value || round.value.done || busy.value || showImport.value || event.repeat
       || event.isComposing || event.ctrlKey || event.metaKey || event.altKey
       || event.target.closest('input, textarea, select, [contenteditable]')) return
   const key = event.key.toLowerCase()
   if (key === 'n') act('next')
+  if (futures.value) {
+    if (key === 'b' && !round.value.shares) act('long')
+    if (key === 's' && !round.value.shares) act('short')
+    if (key === 'c' && round.value.shares) act('close')
+    return
+  }
   if (key === 'b' && round.value.shares === 0) act('buy')
   if (key === 's' && round.value.shares > 0) act('sell')
 }
 
 function visit(name) {
   showImport.value = false
-  page.value = name
   window.location.hash = name
+  syncPage()
 }
 
 function syncPage() {
   page.value = currentPage()
   showImport.value = false
-  if (page.value === 'training' && !round.value && !busy.value) start()
+  if (session.value && !round.value && !busy.value) start()
 }
 
 onMounted(() => {
@@ -178,9 +187,9 @@ onUnmounted(() => {
       <template v-else>
         <div class="page-heading">
           <div>
-            <p class="eyebrow">{{ round.historical ? 'A 股历史行情' : round.demo ? '演示行情' : '导入行情' }}</p>
-            <h1>{{ round.done ? '本局已完成' : '逐根盲盘' }}</h1>
-            <p class="subtitle">{{ round.done ? round.symbol : '根据已揭示的行情判断，再决定是否交易。' }}</p>
+            <p class="eyebrow">{{ futures ? '商品期货 · 主力连续日线' : round.historical ? 'A 股历史行情' : round.demo ? '演示行情' : '导入行情' }}</p>
+            <h1>{{ round.done ? '本局已完成' : futures ? '期货盲盘' : '逐根盲盘' }}</h1>
+            <p class="subtitle">{{ round.done ? round.symbol : futures ? '逐根揭示行情，选择做多或做空。结算后揭晓品种。' : '根据已揭示的行情判断，再决定是否交易。' }}</p>
           </div>
           <div class="round-actions">
             <button v-if="round.result" class="outline" @click="settlement.showModal()">查看结算</button>
@@ -190,7 +199,7 @@ onUnmounted(() => {
         </div>
 
         <div class="workspace">
-          <MarketChart :candles="round.candles" :trades="round.trades" />
+          <MarketChart :key="page" :futures="futures" :candles="round.candles" :trades="round.trades" />
 
           <aside class="controls" aria-label="训练控制">
             <section class="panel progress-panel">
@@ -201,7 +210,33 @@ onUnmounted(() => {
               </button>
             </section>
 
-            <section class="panel trade-panel">
+            <section v-if="futures" class="panel trade-panel">
+              <div class="panel-title">
+                <h2>期货模拟</h2>
+                <span>{{ round.shares > 0 ? '多仓 · 1 手' : round.shares < 0 ? '空头 · 1 手' : '空仓' }}</span>
+              </div>
+              <dl class="positions">
+                <div><dt>可用资金</dt><dd>¥{{ money(round.equity - round.margin) }}</dd></div>
+                <div><dt>占用保证金</dt><dd>¥{{ money(round.margin) }}</dd></div>
+                <div v-if="round.shares"><dt>开仓价</dt><dd>{{ price.format(round.entryPrice) }}</dd></div>
+                <div v-if="round.shares"><dt>浮动盈亏</dt>
+                  <dd :class="{ positive: round.equity > round.cash, negative: round.equity < round.cash }">¥{{ money(round.equity - round.cash) }}</dd>
+                </div>
+              </dl>
+              <div class="trade-actions">
+                <button class="buy" :disabled="busy || round.done || !!round.shares" @click="act('long')">开多 <kbd>B</kbd></button>
+                <button class="sell" :disabled="busy || round.done || !!round.shares" @click="act('short')">开空 <kbd>S</kbd></button>
+                <button class="primary close-position" :disabled="busy || round.done || !round.shares" @click="act('close')">平仓 <kbd>C</kbd></button>
+              </div>
+              <p class="note">收盘价 {{ price.format(currentCandle.close) }} · {{ currentCandle.date }}</p>
+              <p class="note">每次 1 手 · 每点 10 元 · 保证金 10%</p>
+              <details class="note">
+                <summary>模拟交易规则</summary>
+                <p>按当前收盘价成交，保证金不足或回放结束时自动平仓。单笔盈亏百分比按开仓合约价值计算。主连换月可能跳价，未计手续费、滑点和移仓成本。</p>
+              </details>
+            </section>
+
+            <section v-else class="panel trade-panel">
               <div class="panel-title"><h2>模拟交易</h2><span>{{ round.shares ? '持仓中' : '空仓' }}</span></div>
               <dl class="positions">
                 <div><dt>可用资金</dt><dd>¥{{ money(round.cash) }}</dd></div>
@@ -238,12 +273,12 @@ onUnmounted(() => {
             <div><dt>收益率</dt><dd>{{ percentage }}</dd></div>
             <div><dt>盈亏比</dt><dd>{{ round.result.profitLossRatio?.toFixed(2) ?? '—' }}</dd></div>
             <div><dt>胜率</dt><dd>{{ round.result.winRatePct == null ? '—' : round.result.winRatePct.toFixed(2) + '%' }}</dd></div>
-            <div><dt>买入次数</dt><dd>{{ round.result.buyCount }}</dd></div>
-            <div><dt>卖出次数</dt><dd>{{ round.result.sellCount }}</dd></div>
+            <div><dt>{{ futures ? '开仓' : '买入' }}次数</dt><dd>{{ round.result.buyCount }}</dd></div>
+            <div><dt>{{ futures ? '平仓' : '卖出' }}次数</dt><dd>{{ round.result.sellCount }}</dd></div>
           </dl>
           <details class="note">
             <summary>评分与统计规则</summary>
-            <p>评分为 60 分加上收益率百分点的两倍，满分 100 分，最低 0 分。全局未买入记 0 分。</p>
+            <p>评分为 60 分加上收益率百分点的两倍，满分 100 分，最低 0 分。全局未交易记 0 分。</p>
             <p>胜率为盈利平仓数除以平仓总数。盈亏比为平均盈利除以平均亏损的绝对值，需要同时有盈利和亏损的平仓。计算条件不足时显示「—」。</p>
           </details>
         </dialog>
@@ -253,9 +288,9 @@ onUnmounted(() => {
           <p v-if="!round.trades.length" class="empty">本局还没有模拟成交。</p>
           <div v-else class="table-wrap">
             <table>
-              <thead><tr><th>日期</th><th>方向</th><th>成交价</th><th>本笔盈亏</th><th>股数</th><th>成交金额</th></tr></thead>
+              <thead><tr><th>日期</th><th>方向</th><th>成交价</th><th>本笔盈亏</th><th>{{ futures ? '手数' : '股数' }}</th><th>{{ futures ? '合约价值' : '成交金额' }}</th></tr></thead>
               <tbody><tr v-for="(trade, index) in round.trades" :key="index">
-                <td>{{ trade.date }}</td><td :class="trade.side === 'BUY' ? 'positive' : 'negative'">{{ trade.side === 'BUY' ? '买入' : '卖出' }}</td>
+                <td>{{ trade.date }}</td><td :class="isBuy(trade.side) ? 'positive' : 'negative'">{{ tradeLabel(trade.side) }}</td>
                 <td>¥{{ price.format(trade.price) }}</td><TradeReturnCell :trade="trade" :previous="round.trades[index - 1]" /><td>{{ trade.shares }}</td><td>¥{{ money(trade.amount) }}</td>
               </tr></tbody>
             </table>

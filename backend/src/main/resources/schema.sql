@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS training_archive (
     INDEX archive_by_profile (profile_id, sequence_id)
 );
 
+-- 仅标记期货局，历史列表可识别未揭晓的期货，同时兼容已有股票档案。
+CREATE TABLE IF NOT EXISTS futures_round (
+    round_id VARCHAR(36) PRIMARY KEY
+);
+
 CREATE TABLE IF NOT EXISTS training_seen (
     profile_id VARCHAR(36) NOT NULL,
     stock_code VARCHAR(6) NOT NULL,

@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { chartPoint, dragOffset, zoomWindow } from './chart-window.js'
 
-import { visibleTradeMarkers } from './trade-markers.js'
-import { atrStop, chartIndicators, pricePeriods, volumePeriods } from './chart-indicators.js'
+import { tradeLabel, visibleTradeMarkers } from './trade-markers.js'
+import { atrStop, chartIndicators, futuresPeriods, pricePeriods, volumePeriods } from './chart-indicators.js'
 import { bollingerBands } from './bollinger.js'
 import { calculateMacd, signedIndicator } from './macd.js'
 
@@ -11,14 +11,17 @@ const props = defineProps({
   candles: { type: Array, required: true },
   trades: { type: Array, default: () => [] },
   focusedTrade: Object,
+  futures: Boolean,
 })
 const atrMultiple = ref(2)
-const plotBottom = 612
+const periods = computed(() => props.futures ? futuresPeriods : pricePeriods)
+const plotBottom = computed(() => props.futures ? 440 : 612)
+const viewHeight = computed(() => plotBottom.value + 28)
 const rsiY = value => 537 - value * .7
 const colors = ['#58dcc8', '#f0b96d', '#a4aff6', '#e296c1', '#f3dc78']
 const overlay = ref('ma')
 const overlayLabels = computed(() => overlay.value === 'ma'
-  ? pricePeriods.map(period => 'MA' + period)
+  ? periods.value.map(period => 'MA' + period)
   : ['上轨', '中轨', '下轨'])
 const up = '#f27b71'
 const down = '#4ec1a2'
@@ -33,13 +36,13 @@ const scale = ref(1)
 const right = computed(() => width.value - 76 / scale.value)
 const fontSize = computed(() => Math.min(17, 13 / scale.value))
 
-// 画布高度固定为 640 个坐标单位，宽度按容器比例换算，文字和标记等比绘制。
+// 根据副图数量确定画布高度，宽度按容器比例换算，文字和标记等比绘制。
 watch(chartSvg, (element, _, onCleanup) => {
   if (!element) return
   const observer = new ResizeObserver(([entry]) => {
     const box = entry.contentRect
     if (!box.width || !box.height) return
-    scale.value = box.height / 640
+    scale.value = box.height / viewHeight.value
     width.value = box.width / scale.value
     hover.value = null
   })
@@ -59,7 +62,7 @@ watch([() => props.candles.length, () => props.candles[0]?.date], ([length, date
 
 const indicators = computed(() => {
   const macd = calculateMacd(props.candles)
-  return chartIndicators(props.candles).map((bar, index) => ({
+  return chartIndicators(props.candles, periods.value).map((bar, index) => ({
     ...bar, ...macd[index], boll: bollingerBands(props.candles, index),
   }))
 })
@@ -135,7 +138,7 @@ function pointerPosition(event) {
 }
 
 function updateHover(point) {
-  hover.value = point.x >= left && point.x < right.value && point.y >= 24 && point.y <= plotBottom ? point : null
+  hover.value = point.x >= left && point.x < right.value && point.y >= 24 && point.y <= plotBottom.value ? point : null
 }
 
 function movePointer(event) {
@@ -221,20 +224,20 @@ function pan(direction) {
       <span v-if="overlay === 'boll'">BOLL(20, 2)</span>
       <span v-for="(label, index) in overlayLabels" :key="label" :style="{color: colors[index]}">{{ label }} {{ price(active[overlay][index]) }}</span>
     </div>
-    <div v-if="active" class="averages" aria-label="当前 K 线的 MACD 和 RSI 指标">
+    <div v-if="active" class="averages" :aria-label="futures ? '当前 K 线的 MACD 指标' : '当前 K 线的 MACD 和 RSI 指标'">
       <span :style="{color: active.hist < 0 ? down : active.hist > 0 ? up : undefined}">
         MACD <b>{{ signedIndicator(active.hist) }}</b> {{ active.arrow }}
       </span>
       <span :style="{color: colors[0]}">DIF {{ signedIndicator(active.dif) }}</span>
       <span :style="{color: colors[1]}">DEA {{ signedIndicator(active.signal) }}</span>
-      <span class="rsi-value">RSI(14) {{ active.rsi?.toFixed(2) ?? '—' }}
+      <span v-if="!futures" class="rsi-value">RSI(14) {{ active.rsi?.toFixed(2) ?? '—' }}
         <b v-if="active.zone" :style="{ color: active.zone === '超买' ? up : down }">{{ active.zone }}</b>
       </span>
-      <span v-if="active.divergence" class="divergence-info">
+      <span v-if="!futures && active.divergence" class="divergence-info">
         {{ active.divergence.kind }}确认 · {{ active.divergence.from }} → {{ active.divergence.pivot }}
       </span>
     </div>
-    <div v-if="active" class="averages atr-row">
+    <div v-if="active && !futures" class="averages atr-row">
       <span>ATR(14) <b>{{ price(active.atr) }}</b></span>
       <label>止损距离
         <select v-model.number="atrMultiple" aria-label="ATR 止损倍数">
@@ -244,8 +247,8 @@ function pan(direction) {
       </label>
       <span title="当前所指 K 线收盘价减去止损距离，仅供模拟参考">收盘价 − 距离 = 参考止损价 <b>{{ price(stop.price) }}</b></span>
     </div>
-    <svg v-if="active" ref="chartSvg" class="market-svg" :style="{ fontSize: fontSize + 'px' }" :viewBox="'0 0 ' + width + ' 640'" preserveAspectRatio="xMinYMin meet"
-         role="img" aria-label="蜡烛图、均量线、MACD、RSI 背离与 ATR，左键拖动，Ctrl 加滚轮缩放"
+    <svg v-if="active" ref="chartSvg" class="market-svg" :style="{ fontSize: fontSize + 'px' }" :viewBox="'0 0 ' + width + ' ' + viewHeight" preserveAspectRatio="xMinYMin meet"
+         role="img" :aria-label="(futures ? '蜡烛图、均量线、MACD' : '蜡烛图、均量线、MACD、RSI 背离与 ATR') + '，左键拖动，Ctrl 加滚轮缩放'"
          :class="{ dragging: drag }" @pointerdown="startDrag" @pointermove="movePointer"
          @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag"
          @pointerleave="hover = null" @wheel="zoom">
@@ -255,27 +258,29 @@ function pan(direction) {
       </g>
       <g v-for="index in geometry.dateTicks" :key="index">
         <line :x1="geometry.x(index)" :x2="geometry.x(index)" y1="24" :y2="plotBottom" class="grid" />
-        <text :x="Math.max(fontSize * 1.7, geometry.x(index))" y="633" text-anchor="middle">{{ geometry.bars[index].date.slice(5) }}</text>
+        <text :x="Math.max(fontSize * 1.7, geometry.x(index))" :y="plotBottom + 21" text-anchor="middle">{{ geometry.bars[index].date.slice(5) }}</text>
       </g>
       <line :x1="left" :x2="right" y1="302" y2="302" class="grid" />
       <line :x1="left" :x2="right" y1="365" y2="365" class="grid" />
       <line :x1="left" :x2="right" y1="405" y2="405" class="grid" />
       <text x="20" y="319">成交量</text>
-      <line :x1="left" :x2="right" y1="445" y2="445" class="grid" />
-      <text x="20" y="461">RSI 14</text>
-      <text :x="20 + fontSize * 5" y="461" class="peak-label">▼ 顶背离</text>
-      <text :x="20 + fontSize * 10.5" y="461" class="trough-label">▲ 底背离</text>
-      <g v-for="level in [70, 30]" :key="level">
-        <rect :x="left" :width="right - left" :y="level === 70 ? rsiY(100) : rsiY(30)"
-              height="21" :fill="level === 70 ? up : down" opacity=".075" />
-        <line :x1="left" :x2="right" :y1="rsiY(level)" :y2="rsiY(level)"
-              :stroke="level === 70 ? up : down" stroke-dasharray="4 4" opacity=".72" />
-        <text :x="right + 10" :y="rsiY(level) + 4">{{ level }}</text>
+      <g v-if="!futures">
+        <line :x1="left" :x2="right" y1="445" y2="445" class="grid" />
+        <text x="20" y="461">RSI 14</text>
+        <text :x="20 + fontSize * 5" y="461" class="peak-label">▼ 顶背离</text>
+        <text :x="20 + fontSize * 10.5" y="461" class="trough-label">▲ 底背离</text>
+        <g v-for="level in [70, 30]" :key="level">
+          <rect :x="left" :width="right - left" :y="level === 70 ? rsiY(100) : rsiY(30)"
+                height="21" :fill="level === 70 ? up : down" opacity=".075" />
+          <line :x1="left" :x2="right" :y1="rsiY(level)" :y2="rsiY(level)"
+                :stroke="level === 70 ? up : down" stroke-dasharray="4 4" opacity=".72" />
+          <text :x="right + 10" :y="rsiY(level) + 4">{{ level }}</text>
+        </g>
+        <line :x1="left" :x2="right" y1="545" y2="545" class="grid" />
+        <text x="20" y="562">ATR 14</text>
+        <text v-if="geometry.maxAtr" :x="right + 10" y="573">{{ price(geometry.maxAtr) }}</text>
+        <text :x="right + 10" y="611">0</text>
       </g>
-      <line :x1="left" :x2="right" y1="545" y2="545" class="grid" />
-      <text x="20" y="562">ATR 14</text>
-      <text v-if="geometry.maxAtr" :x="right + 10" y="573">{{ price(geometry.maxAtr) }}</text>
-      <text :x="right + 10" y="611">0</text>
       <text :x="right + 10" y="409">0</text>
       <text x="20" y="382">MACD 12 · 26 · 9</text>
       <g v-for="(bar, index) in geometry.bars" :key="bar.date" :fill="bar.close >= bar.open ? up : down">
@@ -291,19 +296,21 @@ function pan(direction) {
       </g>
       <path v-for="(path, index) in geometry.overlays" :key="index" :d="path" :stroke="colors[index]" fill="none" stroke-width="1.4" />
       <path v-for="(path, index) in geometry.volumes" :key="'vol' + index" :d="path" :stroke="colors[index]" fill="none" stroke-width="1.4" />
-      <path :d="geometry.rsi" stroke="#c4b5fd" fill="none" stroke-width="1.6" />
-      <path :d="geometry.atr" stroke="#f0b96d" fill="none" stroke-width="1.6" />
-      <g v-for="signal in geometry.divergences" :key="signal.date"
-         :transform="`translate(${geometry.x(signal.index)},${rsiY(signal.rsi)})`">
-        <title>{{ signal.date }} 确认{{ signal.kind }} · 拐点 {{ signal.from }} → {{ signal.pivot }}</title>
-        <path :d="signal.kind === '顶背离' ? 'M-5,-10 H5 L0,-1 Z' : 'M-5,10 H5 L0,1 Z'"
-              :fill="signal.kind === '顶背离' ? up : down" stroke="#11231f" />
+      <g v-if="!futures">
+        <path :d="geometry.rsi" stroke="#c4b5fd" fill="none" stroke-width="1.6" />
+        <path :d="geometry.atr" stroke="#f0b96d" fill="none" stroke-width="1.6" />
+        <g v-for="signal in geometry.divergences" :key="signal.date"
+           :transform="`translate(${geometry.x(signal.index)},${rsiY(signal.rsi)})`">
+          <title>{{ signal.date }} 确认{{ signal.kind }} · 拐点 {{ signal.from }} → {{ signal.pivot }}</title>
+          <path :d="signal.kind === '顶背离' ? 'M-5,-10 H5 L0,-1 Z' : 'M-5,10 H5 L0,1 Z'"
+                :fill="signal.kind === '顶背离' ? up : down" stroke="#11231f" />
+        </g>
       </g>
       <path :d="geometry.dif" :stroke="colors[0]" fill="none" stroke-width="1.3" />
       <path :d="geometry.signal" :stroke="colors[1]" fill="none" stroke-width="1.3" />
       <g v-for="m in markers" :key="m.key" :class="['trade-marker', m.buy ? 'marker-buy' : 'marker-sell']"
          :transform="`translate(${geometry.x(m.index)},0)`">
-        <title>{{ m.trades.map(t => t.date + (m.buy ? ' 买入 ¥' : ' 卖出 ¥') + price(t.price)).join(' / ') }}</title>
+        <title>{{ m.trades.map(t => t.date + ' ' + tradeLabel(t.side) + ' ¥' + price(t.price)).join(' / ') }}</title>
         <circle v-if="m.trades.includes(focusedTrade)" class="marker-focus" cx="0"
                 :cy="geometry.y(focusedTrade.price)" r="5.5" />
         <circle v-for="(trade, i) in m.trades" :key="i" cx="0" :cy="geometry.y(trade.price)" r="2.6" />

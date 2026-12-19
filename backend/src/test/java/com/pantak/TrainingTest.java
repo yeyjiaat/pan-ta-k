@@ -44,6 +44,15 @@ class TrainingTest {
             rows.addObject().put("day", LocalDate.of(2010, 1, 1).plusDays(i).toString())
                 .put("open", "10").put("high", "12").put("low", "9").put("close", "11").put("volume", "100");
         }
+        var futures = mapper.createArrayNode();
+        for (int i = 0; i < 599; i++) {
+            futures.addObject().put("d", LocalDate.of(2010, 1, 1).plusDays(i).toString())
+                .put("o", "3000.000").put("h", "3040").put("l", "2960")
+                .put("c", i == 300 ? "2980" : "3000").put("v", "12345");
+        }
+        for (String code : HistoricalMarket.FUTURES.keySet()) {
+            Files.writeString(quotes.resolve(code + ".jsonp"), "var data=(" + futures + ");");
+        }
         var pool = new ClassPathResource("stocks.csv")
             .getContentAsString(StandardCharsets.UTF_8).lines().toList();
         Assertions.assertEquals(50, pool.stream().map(line -> line.split(",")[0]).distinct().count());
@@ -58,6 +67,66 @@ class TrainingTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
+
+    @Test
+    void malformedFuturesCacheDoesNotHideOtherCachedHistory(@TempDir Path directory) throws Exception {
+        for (String code : HistoricalMarket.FUTURES.keySet()) {
+            Files.writeString(directory.resolve(code + ".jsonp"), "var data=([{\"d\":\"bad\"}]);");
+        }
+        Files.copy(quotes.resolve("RB0.jsonp"), directory.resolve("RB0.jsonp"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        var source = new HistoricalMarket(json, new StockUniverse(new ClassPathResource("stocks.csv")), directory.toString());
+        for (int i = 0; i < 12; i++) Assertions.assertTrue(source.sampleFutures().symbol().contains("RB0"));
+    }
+
+    @Test
+    void futuresBlindRoundIsIndependentAndRestorable() throws Exception {
+        var response = mvc.perform(post("/api/futures").header(HEADER, profile))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.futures").value(true))
+            .andExpect(jsonPath("$.candles.length()").value(300)).andExpect(jsonPath("$.total").value(299))
+            .andExpect(jsonPath("$.symbol").doesNotExist()).andReturn();
+        var id = json.readTree(response.getResponse().getContentAsByteArray()).get("id").asText();
+        String url = "/api/sessions/" + id;
+        mvc.perform(post(url + "/buy?version=0").header(HEADER, profile)).andExpect(status().isConflict());
+        mvc.perform(post(url + "/short?version=0").header(HEADER, profile))
+            .andExpect(jsonPath("$.shares").value(-1)).andExpect(jsonPath("$.margin").value(3000.0));
+        mvc.perform(post(url + "/long?version=1").header(HEADER, profile)).andExpect(status().isConflict());
+        mvc.perform(post(url + "/next?version=1").header(HEADER, profile)).andExpect(jsonPath("$.equity").value(100200.0));
+        mvc.perform(post(url + "/close?version=2").header(HEADER, profile)).andExpect(jsonPath("$.shares").value(0));
+        mvc.perform(get(url).header(HEADER, profile)).andExpect(jsonPath("$.cash").value(100200.0))
+            .andExpect(jsonPath("$.trades[1].side").value("CLOSE_SHORT"));
+        mvc.perform(get("/api/history").header(HEADER, profile)).andExpect(jsonPath("$[0].futures").value(true))
+            .andExpect(jsonPath("$[0].symbol").doesNotExist());
+        mvc.perform(post(url + "/reset?version=3").header(HEADER, profile)).andExpect(jsonPath("$.futures").value(true))
+            .andExpect(jsonPath("$.shown").value(0)).andExpect(jsonPath("$.trades").isEmpty());
+        mvc.perform(post(url + "/switch?version=4").header(HEADER, profile)).andExpect(jsonPath("$.futures").value(true));
+        mvc.perform(post(start() + "/short?version=0").header(HEADER, profile)).andExpect(status().isConflict());
+        Assertions.assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM closed_trade WHERE profile_id=?", Integer.class, profile));
+    }
+
+    @Test
+    void futuresSettlementCountsBothSidesAndClosesLastPosition() {
+        var round = TrainingRound.start(history.sampleFutures()).futuresTrade("short").advance().futuresTrade("close")
+            .futuresTrade("short").advance().futuresTrade("close").futuresTrade("long");
+        while (round.shown() < round.total()) round = round.advance();
+        var view = round.view("id", 1);
+        Assertions.assertNotNull(view.symbol());
+        Assertions.assertEquals(0, view.shares());
+        Assertions.assertEquals("CLOSE_LONG", view.trades().get(5).side());
+        Assertions.assertEquals(3, view.result().sellCount());
+        Assertions.assertEquals("33.33", view.result().winRatePct().toString());
+        Assertions.assertEquals("1.00", view.result().profitLossRatio().toString());
+        Assertions.assertEquals(0, view.equity().compareTo(view.curve().get(299).equity()));
+    }
+
+    @Test
+    void futuresMarginIsCheckedAtEntryAndEachClose() {
+        var market = history.sampleFutures();
+        var round = new TrainingRound(market, 0, new java.math.BigDecimal("3000"), 0, null, java.util.List.of(), java.util.List.of());
+        var closed = round.futuresTrade("long").advance();
+        Assertions.assertEquals(0, closed.shares());
+        Assertions.assertEquals(2800, closed.cash().intValueExact());
+        Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> closed.futuresTrade("long"));
+    }
 
     @Test
     void revealsHistoricalStockAndCompleteWindowOnlyAfterLastStep() {
