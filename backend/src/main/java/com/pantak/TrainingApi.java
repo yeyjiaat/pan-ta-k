@@ -27,6 +27,11 @@ class TrainingApi {
         return journal.start(TrainingJournal.profile(header), history.sample());
     }
 
+    @PostMapping("/futures")
+    TrainingRound.View futures(@RequestHeader(value = TrainingJournal.HEADER, required = false) String header) {
+        return journal.start(TrainingJournal.profile(header), history.sampleFutures());
+    }
+
     @PostMapping("/import")
     TrainingRound.View importCsv(@RequestHeader(value = TrainingJournal.HEADER, required = false) String header,
                                  @RequestParam String symbol, @RequestParam MultipartFile file) throws IOException {

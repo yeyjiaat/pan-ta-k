@@ -1,4 +1,5 @@
 export const pricePeriods = [5, 10, 20, 30, 60]
+export const futuresPeriods = [20, 55]
 export const volumePeriods = [5, 10]
 const period = 14
 
@@ -29,7 +30,7 @@ function confirmDivergence(points, pivots) {
 }
 
 // 先对全部已揭示行情计算，再按可见窗口裁切，拖动和缩放不会重置指标。
-export function chartIndicators(bars) {
+export function chartIndicators(bars, periods = pricePeriods) {
   const points = []
   const pivots = {}
   let gain = 0
@@ -67,7 +68,7 @@ export function chartIndicators(bars) {
     }
     const point = {
       ...bar, rsi, zone, atr: index >= period - 1 ? atr : null,
-      ma: pricePeriods.map(count => average(bars, index, count, 'close')),
+      ma: periods.map(count => average(bars, index, count, 'close')),
       volumeMA: volumePeriods.map(count => average(bars, index, count, 'volume')),
     }
     points.push(point)

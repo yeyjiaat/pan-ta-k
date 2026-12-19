@@ -12,6 +12,9 @@ record TrainingRound(MarketData market, int shown, BigDecimal cash, long shares,
                      BigDecimal entryPrice, List<Trade> trades, List<EquityPoint> curve) {
     private static final BigDecimal INITIAL_CASH = new BigDecimal("100000");
 
+    // 统一模拟一手，shares 在期货局用正负号区分多空，不扣除合约全额。
+    private static final BigDecimal POINT_VALUE = BigDecimal.TEN;
+    private static final BigDecimal MARGIN_RATE = new BigDecimal("0.10");
     private static final BigDecimal MAX_SHARES = new BigDecimal("9007199254740991");
 
     record Trade(String side, LocalDate date, BigDecimal price, long shares, BigDecimal amount) {}
@@ -21,7 +24,7 @@ record TrainingRound(MarketData market, int shown, BigDecimal cash, long shares,
     record View(String id, long version, int shown, int total, boolean done, boolean demo, boolean historical,
                 String symbol, List<MarketData.Candle> candles, BigDecimal cash, long shares,
                 BigDecimal entryPrice, BigDecimal equity, BigDecimal returnPct,
-                List<Trade> trades, List<EquityPoint> curve, Result result) {}
+                List<Trade> trades, List<EquityPoint> curve, Result result, boolean futures, BigDecimal margin) {}
 
     static TrainingRound start(MarketData market) {
         return new TrainingRound(market, 0, INITIAL_CASH, 0, null, List.of(),
@@ -53,12 +56,50 @@ record TrainingRound(MarketData market, int shown, BigDecimal cash, long shares,
         requireOpen();
         var candle = market.candles().get(market.initialCount() + shown);
         var points = new ArrayList<>(curve);
-        // 每揭示一根，用新收盘价给现有持仓估值。末根只结算权益，不生成虚构的卖出记录。
+        // 每揭示一根，用新收盘价给现有持仓估值。股票末根只结算权益。
         points.add(new EquityPoint(candle.date(), equityAt(candle.close())));
-        return new TrainingRound(market, shown + 1, cash, shares, entryPrice, trades, points);
+        var next = new TrainingRound(market, shown + 1, cash, shares, entryPrice, trades, points);
+        // 期货在保证金不足或回放结束时按当根收盘价平仓，权益曲线不重复记点。
+        if (market.futures() && shares != 0 && (next.shown == total()
+                || next.equityAt(candle.close()).compareTo(next.margin()) < 0)) {
+            return next.closePosition();
+        }
+        return next;
+    }
+
+    private BigDecimal margin() {
+        return shares == 0 ? BigDecimal.ZERO : current().close().multiply(POINT_VALUE).multiply(MARGIN_RATE);
+    }
+
+    TrainingRound futuresTrade(String action) {
+        requireOpen();
+        if (!market.futures()) throw conflict("股票局不支持期货指令");
+        if (action.equals("close")) return closePosition();
+        if (shares != 0) throw conflict("已有持仓，请先平仓");
+        long direction = switch (action) {
+            case "long" -> 1;
+            case "short" -> -1;
+            default -> throw conflict("无效的期货指令");
+        };
+        var candle = current();
+        var amount = candle.close().multiply(POINT_VALUE);
+        if (cash.compareTo(amount.multiply(MARGIN_RATE)) < 0) throw conflict("可用资金不足以支付一手保证金");
+        var executions = new ArrayList<>(trades);
+        executions.add(new Trade(direction > 0 ? "LONG" : "SHORT", candle.date(), candle.close(), 1, amount));
+        return new TrainingRound(market, shown, cash, direction, candle.close(), executions, curve);
+    }
+
+    private TrainingRound closePosition() {
+        if (shares == 0) throw conflict("当前空仓，无法平仓");
+        var candle = current();
+        var executions = new ArrayList<>(trades);
+        executions.add(new Trade(shares > 0 ? "CLOSE_LONG" : "CLOSE_SHORT", candle.date(),
+            candle.close(), 1, candle.close().multiply(POINT_VALUE)));
+        return new TrainingRound(market, shown, equityAt(candle.close()), 0, null, executions, curve);
     }
 
     TrainingRound trade(boolean buy) {
+        if (market.futures()) throw conflict("请使用期货开平仓指令");
         requireOpen();
         var candle = current();
         BigDecimal price = candle.close();
@@ -82,9 +123,10 @@ record TrainingRound(MarketData market, int shown, BigDecimal cash, long shares,
         BigDecimal returnPct = equity.subtract(INITIAL_CASH).movePointRight(2)
             .divide(INITIAL_CASH, 4, RoundingMode.HALF_UP);
         // 响应只序列化可见的行情切片，训练中也不返回标的名称。
-        return new View(id, version, shown, total(), done, market.demoIndex() >= 0, market.demoIndex() == HistoricalMarket.SOURCE_ID,
+        return new View(id, version, shown, total(), done, market.demoIndex() >= 0, market.demoIndex() == HistoricalMarket.SOURCE_ID || market.futures(),
             done ? market.symbol() : null, market.candles().subList(0, market.initialCount() + shown),
-            cash, shares, entryPrice, equity, returnPct, trades, curve, done ? result(returnPct) : null);
+            cash, shares, entryPrice, equity, returnPct, trades, curve, done ? result(returnPct) : null,
+            market.futures(), market.futures() ? margin() : null);
     }
 
     private Result result(BigDecimal returnPct) {
@@ -97,13 +139,14 @@ record TrainingRound(MarketData market, int shown, BigDecimal cash, long shares,
         BigDecimal loss = BigDecimal.ZERO;
         // 全仓买卖一一配对。平盘纳入胜率分母，不计入平均盈利或平均亏损。
         for (Trade trade : trades) {
-            if (trade.side().equals("BUY")) {
+            if (trade.side().equals("BUY") || trade.side().equals("LONG") || trade.side().equals("SHORT")) {
                 buys++;
                 cost = trade.amount();
                 continue;
             }
             sells++;
             BigDecimal pnl = trade.amount().subtract(cost);
+            if (trade.side().equals("CLOSE_SHORT")) pnl = pnl.negate();
             if (pnl.signum() > 0) {
                 wins++;
                 profit = profit.add(pnl);
@@ -123,6 +166,10 @@ record TrainingRound(MarketData market, int shown, BigDecimal cash, long shares,
     }
 
     private BigDecimal equityAt(BigDecimal price) {
+        if (market.futures()) {
+            if (shares == 0) return cash;
+            return cash.add(price.subtract(entryPrice).multiply(POINT_VALUE).multiply(BigDecimal.valueOf(shares)));
+        }
         return cash.add(price.multiply(BigDecimal.valueOf(shares)));
     }
 

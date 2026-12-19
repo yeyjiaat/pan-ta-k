@@ -19,6 +19,10 @@ record MarketData(String symbol, int demoIndex, List<Candle> candles, Integer wa
     record Candle(LocalDate date, BigDecimal open, BigDecimal high, BigDecimal low,
                   BigDecimal close, long volume) {}
 
+    boolean futures() {
+        return demoIndex == HistoricalMarket.FUTURES_ID;
+    }
+
     int initialCount() {
         // 旧训练局中未保存预显示数量，按创建时的 80 根恢复。
         return warmup == null ? 80 : warmup;
